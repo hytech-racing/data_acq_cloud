@@ -18,6 +18,7 @@ type DatabaseClient struct {
 	databaseClient            *mongo.Client
 	vehicleRunRepository      repository.VehicleRunRepository
 	allowedUsernameRepository repository.AllowedUsernameRepository
+	foxgloveConfigRepository  repository.FoxgloveConfigRepository
 }
 
 const VehicleDataDatabase = "vehicle_data_db"
@@ -55,6 +56,12 @@ func NewDatabaseClient(ctx context.Context, uri string) (*DatabaseClient, error)
 	}
 	databaseClient.allowedUsernameRepository = allowedUsernameRepository
 
+	foxgloveConfigRepository, err := repository.NewMongoFoxgloveConfigRepository(client, vehicleDataDatabase)
+	if err != nil {
+		return nil, fmt.Errorf("could not create foxgloveConfigRepository: %v", err)
+	}
+	databaseClient.foxgloveConfigRepository = foxgloveConfigRepository
+
 	return databaseClient, nil
 }
 
@@ -64,6 +71,10 @@ func (client *DatabaseClient) VehicleRunUseCase() *usecase.VehicleRunUseCase {
 
 func (client *DatabaseClient) AllowedUsernameUseCase() *usecase.AllowedUsernameUseCase {
 	return usecase.NewAllowedUsernameUseCase(client.allowedUsernameRepository)
+}
+
+func (client *DatabaseClient) FoxgloveConfigUseCase() *usecase.FoxgloveConfigsUseCase {
+	return usecase.NewFoxgloveConfigsUseCase(client.foxgloveConfigRepository)
 }
 
 func (client *DatabaseClient) Disonnect(ctx context.Context) error {
