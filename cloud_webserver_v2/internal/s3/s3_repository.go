@@ -16,7 +16,7 @@ import (
 )
 
 // ErrObjectNotFound is returned when an object does not exist in the bucket.
-var ErrObjectNotFound = errors.New("s3 object not found")
+var ErrObjectNotFound =  errors.New("s3 object not found")
 
 // MultipartPart identifies a single part of a multipart upload. The ETag is the value
 // S3 returned to the client when the part was uploaded directly to the bucket.
