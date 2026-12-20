@@ -32,7 +32,7 @@ const (
 	totalMcapFetchesPerMin = 30 
 )
 
-// mcapHandler handles all requests related to MCAP data (uploads, deletions, edits, reading).
+// mcapHandler handles all MCAP-specific requests (reading, )
 type mcapHandler struct {
 	s3Repository   *s3.S3Repository
 	dbClient       *database.DatabaseClient
