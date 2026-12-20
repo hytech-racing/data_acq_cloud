@@ -51,8 +51,8 @@ type VehicleRunModelResponse struct {
 	Location       *string                        `json:"location"`
 	EventType      *string                        `json:"event_type"`
 	DynamicFields  map[string]interface{}         `json:"dynamic_fields"`
-	Hidden         bool 						  `json:"hidden"`
-	McapOnly bool `json:"mcap_only"`
+	Hidden         bool                           `json:"hidden"`
+	McapOnly       bool                           `json:"mcap_only"`
 }
 
 func VehicleRunSerialize(ctx context.Context, s3Repo *s3.S3Repository, model VehicleRunModel) VehicleRunModelResponse {
