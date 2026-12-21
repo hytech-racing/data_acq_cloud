@@ -123,14 +123,6 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 		}
 	}
 
-	// Extracting VN Vel file location from results
-	var vnTimeVelPlotWriter *io.WriterTo
-	if outer, ok := mcapResults[messaging.VELOCITY]; ok {
-		if data, ok := outer.ResultData["writer_to"]; ok {
-			vnTimeVelPlotWriter = data.(*io.WriterTo)
-		}
-	}
-
 	matFile, err := os.Open(matLocation)
 	if err != nil {
 		return fail(fmt.Errorf("could not open generated mat file %v: %w", matLocation, err))
@@ -155,22 +147,10 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 	}
 	log.Printf("uploaded vn lat lon plot %v to s3", vnLatLonPlotName)
 
-	// Uploading Time-Vel file to S3
-	if vnTimeVelPlotWriter == nil {
-		return fail(fmt.Errorf("no time-velocity plot could be generated for %v", job.Filename))
-	}
-	vnTimeVelPlotName := fmt.Sprintf("%v_Velocity.png", genericFileName)
-	vnTimeVelPlotFileObjectPath := fmt.Sprintf("%s/%s", recordId.Hex(), vnTimeVelPlotName)
-	if err := fp.s3Repository.PutObjectWithWriterTo(ctx, vnTimeVelPlotWriter, vnTimeVelPlotFileObjectPath); err != nil {
-		return fail(fmt.Errorf("failed to upload vn time vel plot %v to s3: %w", vnTimeVelPlotName, err))
-	}
-	log.Printf("uploaded vn time vel plot %v to s3", vnTimeVelPlotName)
-
 	outputs := &mcapConversionOutputs{
-		MatLocation:        matLocation,
-		MatObjectPath:      matObjectFilePath,
-		LatLonObjectPath:   vnLatLonPlotFileObjectPath,
-		VelocityObjectPath: vnTimeVelPlotFileObjectPath,
+		MatLocation:      matLocation,
+		MatObjectPath:    matObjectFilePath,
+		LatLonObjectPath: vnLatLonPlotFileObjectPath,
 	}
 
 	if err := pushToArchive(job, outputs); err != nil {
@@ -191,7 +171,6 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 		vehicleRunModel.ContentFiles = make(map[string][]models.FileModel)
 	}
 	vehicleRunModel.ContentFiles[VN_LATLON_PLOT_KEY] = []models.FileModel{convertedFile(bucket, outputs.LatLonObjectPath)}
-	vehicleRunModel.ContentFiles[VN_TIMEVEL_PLOT_KEY] = []models.FileModel{convertedFile(bucket, outputs.VelocityObjectPath)}
 
 	if isRerun {
 		err = fp.dbClient.VehicleRunUseCase().UpdateVehicleRun(ctx, recordId, vehicleRunModel)
@@ -279,7 +258,6 @@ func (p *PostProcessMCAPUploadJob) readMCAPMessages(ctx context.Context, job *Fi
 	// This is all the subsribers relavent to handling an MCAP mcapFile. You can attach more workers here if need be.
 	subscriberMapping := make(map[string]messaging.SubscriberFunc)
 	subscriberMapping[messaging.LATLON] = messaging.PlotLatLon
-	subscriberMapping[messaging.VELOCITY] = messaging.PlotTimeVelocity
 	subscriberMapping[messaging.MAT] = messaging.CreateRawMatFile
 
 	return p.publishMCAPMessages(ctx, job, matFileName, subscriberMapping)
@@ -391,8 +369,6 @@ func routeMCAPDecodedMessage(ctx context.Context, decodedMessage *utils.DecodedM
 		subscriberNames = append(subscriberNames, possibleRoutes...)
 	case "hytech_msgs.VNData":
 		subscriberNames = append(subscriberNames, messaging.LATLON, messaging.MAT)
-	case "hytech_msgs.VehicleData":
-		subscriberNames = append(subscriberNames, messaging.VELOCITY, messaging.MAT)
 	default:
 		subscriberNames = append(subscriberNames, messaging.MAT)
 	}

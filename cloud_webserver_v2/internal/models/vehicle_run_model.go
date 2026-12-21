@@ -107,7 +107,3 @@ func getFileModelResponse(ctx context.Context, s3Repo *s3.S3Repository, files []
 
 	return outFiles
 }
-
-func NewVehicleModel() *VehicleRunModel {
-	return &VehicleRunModel{}
-}
