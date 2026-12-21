@@ -185,7 +185,6 @@ func main() {
 	handler.NewMcapHandler(router, s3Repository, dbClient, fileProcessor, &fileUploadMiddleware, authHandler)
 	handler.NewUploadHandler(router, dbClient, fileProcessor, s3Repository, authHandler)
 	handler.NewDocumentationHandler(router, s3Repository)
-	handler.NewCarMetricsHandler(router, s3Repository, dbClient)
 
 	// Seed the allowlist with the default username when it is empty, so a fresh
 	// deployment always has at least one account that can sign in.

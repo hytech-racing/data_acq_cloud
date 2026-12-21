@@ -380,8 +380,6 @@ func routeMCAPDecodedMessage(ctx context.Context, decodedMessage *utils.DecodedM
 		subscriberNames = append(subscriberNames, possibleRoutes...)
 	case "hytech_msgs.VNData":
 		subscriberNames = append(subscriberNames, messaging.LATLON, messaging.HDF5)
-	case "hytech_msgs.VehicleData":
-		subscriberNames = append(subscriberNames, messaging.HDF5)
 	default:
 		subscriberNames = append(subscriberNames, messaging.HDF5)
 	}
