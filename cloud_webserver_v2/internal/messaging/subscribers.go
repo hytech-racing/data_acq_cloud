@@ -50,12 +50,31 @@ func PrintMessages(id int, subscriberName string, ch <-chan SubscribedMessage, r
 	}
 }
 
+func float32Field(msg *dynamic.Message, fieldName string) (float32, bool) {
+	fieldDescriptor := msg.FindFieldDescriptorByName(fieldName)
+	if fieldDescriptor == nil {
+		return 0, false
+	}
+
+	value := msg.GetField(fieldDescriptor)
+	if value == nil {
+		return 0, false
+	}
+
+	f, ok := value.(float32)
+	if !ok {
+		log.Printf("%s is not a float32, it is a: %v", fieldName, reflect.TypeOf(value))
+		return 0, false
+	}
+
+	return f, true
+}
+
 func PlotLatLon(id int, subscriberName string, ch <-chan SubscribedMessage, results chan<- SubscriberResult) {
 	xs := make([]float64, 0)
 	ys := make([]float64, 0)
-	first := true
-	var originLon, originLat float64
-	minX, maxX, minY, maxY := math.MaxFloat64, math.SmallestNonzeroFloat64, math.MaxFloat64, math.SmallestNonzeroFloat64
+	minX, maxX, minY, maxY := math.MaxFloat64, -math.MaxFloat64, math.MaxFloat64, -math.MaxFloat64
+	tracker := subscribers.NewPositionTracker()
 
 	for msg := range ch {
 		if msg.GetContent().Topic == EOF {
@@ -64,45 +83,41 @@ func PlotLatLon(id int, subscriberName string, ch <-chan SubscribedMessage, resu
 
 		data := msg.GetContent().Data
 
-		var lat float32
-		var lon float32
-		var ok bool
-
-		if gpsDynamicMessage, found := data["vn_gps"].(*dynamic.Message); found {
-			latFieldDescriptor := gpsDynamicMessage.FindFieldDescriptorByName("lat")
-			lonFieldDescriptor := gpsDynamicMessage.FindFieldDescriptorByName("lon")
-			if latFieldDescriptor == nil || lonFieldDescriptor == nil {
-				continue
-			}
-
-			decodedLat := gpsDynamicMessage.GetField(latFieldDescriptor)
-			decodedLon := gpsDynamicMessage.GetField(lonFieldDescriptor)
-			if decodedLat == nil || decodedLon == nil {
-				continue
-			}
-
-			if lat, ok = decodedLat.(float32); !ok {
-				log.Printf("lat is not a float, it is a: %v \n", reflect.TypeOf(lat))
-				continue
-			}
-			if lon, ok = decodedLon.(float32); !ok {
-				log.Printf("lon is not a float, it is a: %v \n", reflect.TypeOf(lon))
-				continue
-			}
-
+		motionPoi, ok := data["motion_poi"].(*dynamic.Message)
+		if !ok || motionPoi == nil {
+			continue
 		}
-
-		if lat == 0 || lon == 0 {
+		rateDegS, ok := data["rate_deg_s"].(*dynamic.Message)
+		if !ok || rateDegS == nil {
 			continue
 		}
 
-		if first {
-			originLat = float64(lat)
-			originLon = float64(lon)
-			first = false
+		velX, ok := float32Field(motionPoi, "vel_x_kmh")
+		if !ok {
+			continue
+		}
+		velY, ok := float32Field(motionPoi, "vel_y_kmh")
+		if !ok {
+			continue
+		}
+		rateX, ok := float32Field(rateDegS, "x")
+		if !ok {
+			continue
+		}
+		rateY, ok := float32Field(rateDegS, "y")
+		if !ok {
+			continue
+		}
+		rateZ, ok := float32Field(rateDegS, "z")
+		if !ok {
+			continue
 		}
 
-		x, y := subscribers.LatLonToCartesian(float64(lat), float64(lon), originLat, originLon)
+		x, y := tracker.AddSample(
+			msg.GetContent().LogTime,
+			float64(velX), float64(velY),
+			float64(rateX), float64(rateY), float64(rateZ),
+		)
 
 		minX = math.Min(minX, x)
 		maxX = math.Max(maxX, x)
@@ -111,7 +126,11 @@ func PlotLatLon(id int, subscriberName string, ch <-chan SubscribedMessage, resu
 
 		xs = append(xs, x)
 		ys = append(ys, y)
+	}
 
+	if len(xs) == 0 {
+		log.Printf("no OMS position points were found for subscriber %s", subscriberName)
+		return
 	}
 
 	writerTo, err := subscribers.GenerateGonumPlot(&xs, &ys, minX, maxX, minY, maxY)
