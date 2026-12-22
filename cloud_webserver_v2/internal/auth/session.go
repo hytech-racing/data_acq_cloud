@@ -8,7 +8,6 @@ import (
 	"time"
 )
 
-// ErrSessionNotFound is returned when a session id is unknown, expired, or was deleted.
 var ErrSessionNotFound = errors.New("session not found")
 
 const sessionIDBytes = 32
@@ -32,9 +31,7 @@ type SessionStore interface {
 	Delete(id string)
 }
 
-// MemorySessionStore keeps sessions in memory. It is enough for a single server
-// instance; if the server is ever scaled horizontally or sessions have to survive
-// restarts, this can be swapped for a database backed SessionStore.
+// MemorySessionStore keeps sessions in memory.
 type MemorySessionStore struct {
 	mu       sync.RWMutex
 	sessions map[string]*Session

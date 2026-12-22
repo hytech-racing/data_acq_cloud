@@ -18,21 +18,11 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-/* TODO: for MCAP handler:
-   - [x] Add logic for parsing decoded MCAP files
-   - [x] Be able to send those messages out to subscribers
-   - [x] Be able to write MATLAB files from the MCAP inputs.
-   - [x] Store/organize those MCAP and Matlab files in AWS S3 (waiting on drivebrain to write MCAP files with dates/other info in metadata)
-   - [x] After debugging, make UploadMcap route quickly give response and perform task after responding
-   - [ ] The interpolation logic is a little flawed. More docs on that is in the bookstack. We need to fix it but it is low-priority for now.
-   - [ ] Once interpolation logic is fixed, write an interpolated MCAP file with the data.
-*/
-
 const (
 	totalMcapFetchesPerMin = 30
 )
 
-// mcapHandler handles all MCAP-specific requests (reading, )
+// mcapHandler handles all MCAP-specific requests
 type mcapHandler struct {
 	s3Repository   *s3.S3Repository
 	dbClient       *database.DatabaseClient
@@ -61,12 +51,10 @@ func NewMcapHandler(
 	}
 
 	r.Route("/mcaps", func(r chi.Router) {
-		// static routes
 		r.Get("/", HandlerFunc(handler.GetMcapsFromFilters).ServeHTTP)
 		r.Get("/subscribe", handler.ListenToMcapUploads)
 		r.Get("/pending", handler.GetPendingMcapUploads)
 
-		// parameterized routes
 		r.Get("/{id}", HandlerFunc(handler.GetMcapFromID).ServeHTTP)
 		r.Delete("/{id}", HandlerFunc(handler.DeleteMcapFromID).ServeHTTP)
 		r.Post("/{id}/updateMetadataRecords", HandlerFunc(handler.UpdateMetadataRecordFromID).ServeHTTP)
@@ -102,13 +90,6 @@ func (h *mcapHandler) GetMcapsFromFilters(w http.ResponseWriter, r *http.Request
 	page, paged, err := parsePageRequest(queryParams)
 	if err != nil {
 		return NewHandlerError(err.Error(), http.StatusBadRequest)
-	}
-
-	if queryParams.Has("id") {
-		id, err := primitive.ObjectIDFromHex(queryParams.Get("id"))
-		if err == nil {
-			filters.ID = &id
-		}
 	}
 
 	utcFormat := "2006-01-02T15:04:05Z07:00"

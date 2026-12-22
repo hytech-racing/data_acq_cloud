@@ -2,7 +2,6 @@ package auth
 
 import (
 	"errors"
-	"fmt"
 	"os"
 	"slices"
 	"strconv"
@@ -18,23 +17,13 @@ const (
 )
 
 type AuthConfig struct {
-	// OIDCIssuerURL is the issuer URL of the identity provider. Discovery metadata is
-	// read from <issuer>/.well-known/openid-configuration at startup.
 	OIDCIssuerURL string
-	// OIDCClientID is the client identifier registered with Georgia Tech.
 	OIDCClientID string
-	// OIDCClientSecret is the client secret registered with Georgia Tech. It may be
-	// empty for a public client that only relies on PKCE.
 	OIDCClientSecret string
-	// OIDCRedirectURL is the callback URL registered with Georgia Tech. It must be
-	// identical to the URL sent in the authorization request.
 	OIDCRedirectURL string
-	// OIDCScopes are the scopes requested during login. "openid" is always included.
 	OIDCScopes []string
 	FrontendURL string
 	CookieName string
-	// CookieSecure marks the session cookie as HTTPS-only. It must be true everywhere
-	// except local development over plain HTTP.
 	CookieSecure bool
 	SessionTTL time.Duration
 }
@@ -66,13 +55,6 @@ func AuthConfigFromEnv() (AuthConfig, error) {
 	}
 
 	cookieSecure := !strings.EqualFold(os.Getenv("ENV"), "dev")
-	if raw := os.Getenv("SESSION_COOKIE_SECURE"); raw != "" {
-		parsed, err := strconv.ParseBool(raw)
-		if err != nil {
-			return AuthConfig{}, fmt.Errorf("could not parse SESSION_COOKIE_SECURE environment variable: %w", err)
-		}
-		cookieSecure = parsed
-	}
 
 	sessionTTL := DefaultSessionTTL
 	if raw := os.Getenv("SESSION_TTL_HOURS"); raw != "" {
