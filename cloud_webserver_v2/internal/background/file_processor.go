@@ -358,7 +358,6 @@ func (fp *FileProcessor) UnsubscribeFromMcapStatus(subscriber chan []byte) {
 	fp.mcapStatusBroadcaster.Unsubscribe(subscriber)
 }
 
-// Start starts the FileProcessor's workers.
 func (fp *FileProcessor) Start(ctx context.Context) {
 	for i := 0; i < fileProcessorWorkerCount; i++ {
 		fp.processingWg.Add(1)
@@ -366,13 +365,11 @@ func (fp *FileProcessor) Start(ctx context.Context) {
 	}
 }
 
-// Stop stops the file processor and waits for up to fileProcessorWorkerCount in-flight jobs.
 func (fp *FileProcessor) Stop() {
 	close(fp.stopChan)
 	fp.processingWg.Wait()
 }
 
-// MaxTotalSize returns the max size allocated to the FileProcessor
 func (fp *FileProcessor) MaxTotalSize() int64 {
 	return fp.maxTotalSize
 }

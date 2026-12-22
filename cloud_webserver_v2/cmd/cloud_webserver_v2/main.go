@@ -122,10 +122,6 @@ func main() {
 
 	fileProcessor.Start(ctx)
 
-	fileUploadMiddleware := hytech_middleware.FileUploadMiddleware{
-		FileProcessor: fileProcessor,
-	}
-
 	// Setup Georgia Tech single sign-on over OIDC
 	authConfig, err := auth.AuthConfigFromEnv()
 	if err != nil {
@@ -182,7 +178,7 @@ func main() {
 	})
 
 	authHandler.RegisterNonCallbackEndpoints()
-	handler.NewMcapHandler(router, s3Repository, dbClient, fileProcessor, &fileUploadMiddleware, authHandler)
+	handler.NewMcapHandler(router, s3Repository, dbClient, fileProcessor, authHandler)
 	handler.NewFoxgloveConfigHandler(router, s3Repository, dbClient)
 	handler.NewUploadHandler(router, dbClient, fileProcessor, s3Repository, authHandler)
 	handler.NewDocumentationHandler(router, s3Repository)

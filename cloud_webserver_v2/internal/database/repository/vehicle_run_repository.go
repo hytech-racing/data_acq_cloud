@@ -25,12 +25,10 @@ type VehicleRunRepository interface {
 }
 
 type MongoVehicleRunRepository struct {
-	dbClient   *mongo.Client
-	db         *mongo.Database
 	collection *mongo.Collection
 }
 
-func NewMongoVehicleRunRepository(ctx context.Context, dbClient *mongo.Client, database *mongo.Database) (*MongoVehicleRunRepository, error) {
+func NewMongoVehicleRunRepository(ctx context.Context, database *mongo.Database) (*MongoVehicleRunRepository, error) {
 	collection := database.Collection(VehicleRunCollection)
 	if collection == nil {
 		return nil, fmt.Errorf("could not get collection %s", VehicleRunCollection)
@@ -43,11 +41,7 @@ func NewMongoVehicleRunRepository(ctx context.Context, dbClient *mongo.Client, d
 		return nil, fmt.Errorf("could not create index on %s date and _id: %w", VehicleRunCollection, err)
 	}
 
-	return &MongoVehicleRunRepository{
-		dbClient:   dbClient,
-		db:         database,
-		collection: collection,
-	}, nil
+	return &MongoVehicleRunRepository{collection: collection}, nil
 }
 
 // Inserts a VehicleRunModel into the MongoDB database

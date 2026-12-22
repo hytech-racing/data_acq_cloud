@@ -7,22 +7,12 @@ import (
 	"github.com/hytech-racing/cloud-webserver-v2/internal/logging"
 )
 
-// HandlerFunc serves as a wrapper to allow for direct error returning from normal chi handler methods.
-// It doesn't do anything too special and is a nice to have.
-// It allows handlers to throw errors with set status codes and mesasges in a consistent and convenient fashion,
-// and makes it clear that a thrown error early returns from the handler function.
+// Serves as a wrapper to allow for direct error returning from normal chi handler methods.
 type HandlerFunc func(w http.ResponseWriter, r *http.Request) *HandlerError
 
 type HandlerError struct {
 	Message    string
 	StatusCode int
-}
-
-func ResponseError(message string, code int) HandlerError {
-	return HandlerError{
-		Message:    message,
-		StatusCode: code,
-	}
 }
 
 func NewHandlerError(message string, code int) *HandlerError {
