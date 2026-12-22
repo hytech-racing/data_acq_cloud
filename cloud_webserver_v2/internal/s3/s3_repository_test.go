@@ -36,6 +36,41 @@ func TestPresignUploadPartIncludesPartNumber(t *testing.T) {
 	}
 }
 
+func TestReadObject(t *testing.T) {
+	want := []byte(`{"configById":{"panel":{}}}`)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write(want)
+	}))
+	defer server.Close()
+
+	repository := NewS3Session("access-key", "secret-key", "us-east-1", "test-bucket", server.URL, true)
+
+	got, err := repository.ReadObject(context.Background(), "direct-uploads/config.json")
+	if err != nil {
+		t.Fatalf("ReadObject() error: %v", err)
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("ReadObject() = %q, want %q", got, want)
+	}
+}
+
+func TestReadObjectNotFound(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusNotFound)
+		io.WriteString(w, `<?xml version="1.0" encoding="UTF-8"?>
+<Error><Code>NoSuchKey</Code><Message>The specified key does not exist.</Message><Key>missing.json</Key></Error>`)
+	}))
+	defer server.Close()
+
+	repository := NewS3Session("access-key", "secret-key", "us-east-1", "test-bucket", server.URL, true)
+
+	if _, err := repository.ReadObject(context.Background(), "missing.json"); !errors.Is(err, ErrObjectNotFound) {
+		t.Fatalf("ReadObject() error = %v, want ErrObjectNotFound", err)
+	}
+}
+
 func TestDownloadObjectRangedParts(t *testing.T) {
 	data := make([]byte, 20*1024*1024)
 	for i := range data {

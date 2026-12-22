@@ -10,38 +10,26 @@ import (
 	"go.mongodb.org/mongo-driver/mongo"
 )
 
-const foxgloveConfigFileModel string = "foxglove_configs"
+const foxgloveConfigCollection = "foxglove_configs"
 
-// FoxgloveConfigRepository contains the methods any db implementation needs to implement to interact with foxglove configs
 type FoxgloveConfigRepository interface {
 	GetAllFoxgloveConfigs(ctx context.Context) ([]models.FoxgloveConfigModel, error)
-	SaveFoxgloveConfig(ctx context.Context, foxgloveconfig models.FoxgloveConfigModel) (models.FoxgloveConfigModel, error)
-	GetFoxgloveConfigFromId(ctx context.Context, idStr string) (*models.FoxgloveConfigModel, error)
+	SaveFoxgloveConfig(ctx context.Context, config models.FoxgloveConfigModel) (models.FoxgloveConfigModel, error)
+	GetFoxgloveConfigFromID(ctx context.Context, id primitive.ObjectID) (*models.FoxgloveConfigModel, error)
 	DeleteFoxgloveConfigFromID(ctx context.Context, id primitive.ObjectID) error
+	UpdateFoxgloveConfigFromID(ctx context.Context, id primitive.ObjectID, config models.FoxgloveConfigModel) error
 }
 
-// MongoFoxgloveConfigRepository conatins all the information needed to interact with a MongoDB implementation of the FoxgloveConfigs db
 type MongoFoxgloveConfigRepository struct {
-	dbClient   *mongo.Client
-	db         *mongo.Database
 	collection *mongo.Collection
 }
 
-// MongoFoxgloveConfigRepository creates a new NewMongoFoxgloveConfigRepository with a MongoDB client and database
-func NewMongoFoxgloveConfigRepository(dbClient *mongo.Client, database *mongo.Database) (*MongoFoxgloveConfigRepository, error) {
-	collection := database.Collection(foxgloveConfigFileModel)
-	if collection == nil {
-		return nil, fmt.Errorf("could not get collection %s", foxgloveConfigFileModel)
-	}
-
+func NewMongoFoxgloveConfigRepository(database *mongo.Database) *MongoFoxgloveConfigRepository {
 	return &MongoFoxgloveConfigRepository{
-		dbClient:   dbClient,
-		db:         database,
-		collection: collection,
-	}, nil
+		collection: database.Collection(foxgloveConfigCollection),
+	}
 }
 
-// SaveFoxgloveConfig creates a new Foxglove Config document in the collection.
 func (repo *MongoFoxgloveConfigRepository) SaveFoxgloveConfig(ctx context.Context, config models.FoxgloveConfigModel) (models.FoxgloveConfigModel, error) {
 	res, err := repo.collection.InsertOne(ctx, config)
 	if err != nil {
@@ -52,49 +40,44 @@ func (repo *MongoFoxgloveConfigRepository) SaveFoxgloveConfig(ctx context.Contex
 	return config, nil
 }
 
-// GetFoxgloveConfigFromId gets a document from the MongoDB document with its idStr
-func (repo *MongoFoxgloveConfigRepository) GetFoxgloveConfigFromId(ctx context.Context, idStr string) (*models.FoxgloveConfigModel, error) {
-	objID, err := primitive.ObjectIDFromHex(idStr)
-	if err != nil {
-		return nil, fmt.Errorf("invalid id: %s", idStr)
-	}
-	filter := bson.M{"_id": objID}
-	result := repo.collection.FindOne(ctx, filter)
+func (repo *MongoFoxgloveConfigRepository) GetFoxgloveConfigFromID(ctx context.Context, id primitive.ObjectID) (*models.FoxgloveConfigModel, error) {
+	result := repo.collection.FindOne(ctx, bson.M{"_id": id})
 	if result.Err() != nil {
 		return nil, result.Err()
 	}
 
 	var model models.FoxgloveConfigModel
-	err = result.Decode(&model)
-	if err != nil {
+	if err := result.Decode(&model); err != nil {
 		return nil, fmt.Errorf("could not decode result into model: %v", err)
 	}
 
-	return &model, err
+	return &model, nil
 }
 
 func (repo *MongoFoxgloveConfigRepository) GetAllFoxgloveConfigs(ctx context.Context) ([]models.FoxgloveConfigModel, error) {
-	filter := bson.M{}
-	cursor, err := repo.collection.Find(ctx, filter)
+	cursor, err := repo.collection.Find(ctx, bson.M{})
 	if err != nil {
 		return nil, err
 	}
 
-	var config []models.FoxgloveConfigModel
-	if err = cursor.All(ctx, &config); err != nil {
+	var configs []models.FoxgloveConfigModel
+	if err = cursor.All(ctx, &configs); err != nil {
 		return nil, err
 	}
 
-	return config, nil
+	return configs, nil
 }
 
-// Delete a FoxgloveConfigModel from the MongoDB database from a VehicleRun ID
 func (repo *MongoFoxgloveConfigRepository) DeleteFoxgloveConfigFromID(ctx context.Context, id primitive.ObjectID) error {
-	filter := bson.M{"_id": id}
-	_, err := repo.collection.DeleteOne(ctx, filter)
-	if err != nil {
-		return err
-	}
+	_, err := repo.collection.DeleteOne(ctx, bson.M{"_id": id})
+	return err
+}
 
+func (repo *MongoFoxgloveConfigRepository) UpdateFoxgloveConfigFromID(ctx context.Context, id primitive.ObjectID, config models.FoxgloveConfigModel) error {
+	filter := bson.M{"_id": id}
+	resp := repo.collection.FindOneAndReplace(ctx, filter, config)
+	if resp.Err() != nil {
+		return resp.Err()
+	}
 	return nil
 }

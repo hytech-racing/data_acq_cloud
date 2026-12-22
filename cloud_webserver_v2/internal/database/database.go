@@ -56,11 +56,7 @@ func NewDatabaseClient(ctx context.Context, uri string) (*DatabaseClient, error)
 	}
 	databaseClient.allowedUsernameRepository = allowedUsernameRepository
 
-	foxgloveConfigRepository, err := repository.NewMongoFoxgloveConfigRepository(client, vehicleDataDatabase)
-	if err != nil {
-		return nil, fmt.Errorf("could not create foxgloveConfigRepository: %v", err)
-	}
-	databaseClient.foxgloveConfigRepository = foxgloveConfigRepository
+	databaseClient.foxgloveConfigRepository = repository.NewMongoFoxgloveConfigRepository(vehicleDataDatabase)
 
 	return databaseClient, nil
 }
@@ -73,8 +69,8 @@ func (client *DatabaseClient) AllowedUsernameUseCase() *usecase.AllowedUsernameU
 	return usecase.NewAllowedUsernameUseCase(client.allowedUsernameRepository)
 }
 
-func (client *DatabaseClient) FoxgloveConfigUseCase() *usecase.FoxgloveConfigsUseCase {
-	return usecase.NewFoxgloveConfigsUseCase(client.foxgloveConfigRepository)
+func (client *DatabaseClient) FoxgloveConfigRepository() repository.FoxgloveConfigRepository {
+	return client.foxgloveConfigRepository
 }
 
 func (client *DatabaseClient) Disonnect(ctx context.Context) error {

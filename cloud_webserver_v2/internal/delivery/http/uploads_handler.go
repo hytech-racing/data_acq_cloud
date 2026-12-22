@@ -13,10 +13,11 @@ import (
 	"sync"
 	"time"
 
-	"github.com/go-chi/render"
 	"github.com/go-chi/chi/v5"
+	"github.com/go-chi/render"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/background"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/database"
+	"github.com/hytech-racing/cloud-webserver-v2/internal/models"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/s3"
 )
 
@@ -93,6 +94,20 @@ type uploadPartURL struct {
 	URL        string `json:"url"`
 }
 
+type uploadKind string
+
+const (
+	uploadKindMcap           uploadKind = "mcap"
+	uploadKindFoxgloveConfig uploadKind = "foxgloveConfig"
+)
+
+func uploadKindForFileName(fileName string) uploadKind {
+	if strings.EqualFold(path.Ext(fileName), ".json") {
+		return uploadKindFoxgloveConfig
+	}
+	return uploadKindMcap
+}
+
 // directUploadSession records an upload the server authorized. A client cannot invent a
 // key, finalize an unknown key, or complete another user's multipart upload.
 type directUploadSession struct {
@@ -100,9 +115,10 @@ type directUploadSession struct {
 	UploadID   string
 	Owner      string
 	FileName   string
+	Kind       uploadKind
 	Size       int64
 	Finalizing bool
-	JobID      string
+	ResultID   string
 	ExpiresAt  time.Time
 }
 
@@ -131,7 +147,7 @@ func (registry *directUploadRegistry) session(key, owner string) (*directUploadS
 }
 
 // claimFinalize reserves the upload for finalization. A retried finalize gets the
-// existing job ID, so it never processes the same file twice.
+// existing result ID, so it never processes the same file twice.
 func (registry *directUploadRegistry) claimFinalize(key, owner string) (directUploadSession, string, error) {
 	registry.mu.Lock()
 	defer registry.mu.Unlock()
@@ -140,8 +156,8 @@ func (registry *directUploadRegistry) claimFinalize(key, owner string) (directUp
 	if err != nil {
 		return directUploadSession{}, "", err
 	}
-	if session.JobID != "" {
-		return *session, session.JobID, nil
+	if session.ResultID != "" {
+		return *session, session.ResultID, nil
 	}
 	if session.Finalizing {
 		return *session, "", errUploadFinalizing
@@ -223,6 +239,7 @@ func (h *uploadHandler) InitiateMultipartUpload(w http.ResponseWriter, r *http.R
 			UploadID:  uploadID,
 			Owner:     owner,
 			FileName:  fileName,
+			Kind:      uploadKindForFileName(fileName),
 			Size:      request.Size,
 			ExpiresAt: time.Now().Add(directUploadTTL),
 		})
@@ -252,9 +269,8 @@ func (h *uploadHandler) AbortMultipartUpload(w http.ResponseWriter, r *http.Requ
 	})
 }
 
-// FinalizeUpload confirms that a direct upload finished and queues the MCAP for the
-// same processing pipeline the multipart form upload uses. A multipart client sends
-// its upload ID and parts here so the server assembles, checks, and queues in one call.
+// FinalizeUpload confirms that a direct upload finished. It queues an MCAP for the
+// same processing pipeline the multipart form upload uses, or saves a Foxglove config.
 func (h *uploadHandler) FinalizeUpload(w http.ResponseWriter, r *http.Request) *HandlerError {
 	var request finalizeUploadRequest
 	return h.handleJSON(w, r, &request, func(owner string) (any, *HandlerError) {
@@ -264,7 +280,7 @@ func (h *uploadHandler) FinalizeUpload(w http.ResponseWriter, r *http.Request) *
 			return nil, NewHandlerError("uploadId is required", http.StatusBadRequest)
 		}
 
-		session, existingJobID, err := h.directUploads.claimFinalize(request.Key, owner)
+		session, existingResultID, err := h.directUploads.claimFinalize(request.Key, owner)
 		if errors.Is(err, errUploadFinalizing) {
 			return nil, NewHandlerError("upload is already being finalized", http.StatusConflict)
 		}
@@ -278,17 +294,17 @@ func (h *uploadHandler) FinalizeUpload(w http.ResponseWriter, r *http.Request) *
 			}
 			session = recovered
 		}
-		if existingJobID != "" {
-			return map[string]any{"jobId": existingJobID}, nil
+		if existingResultID != "" {
+			return finalizeUploadResponse(session.Kind, existingResultID), nil
 		}
 
-		jobID := ""
-		// Reset the in-progress marker on failure; on success the job ID makes a retry a no-op.
+		resultID := ""
+		// Reset the in-progress marker on failure; on success the result ID makes a retry a no-op.
 		defer func() {
 			h.directUploads.mu.Lock()
 			if session, ok := h.directUploads.sessions[request.Key]; ok {
 				session.Finalizing = false
-				session.JobID = jobID
+				session.ResultID = resultID
 			}
 			h.directUploads.mu.Unlock()
 		}()
@@ -327,10 +343,32 @@ func (h *uploadHandler) FinalizeUpload(w http.ResponseWriter, r *http.Request) *
 		}
 		if handlerErr := h.validateUploadSize(size); handlerErr != nil {
 			// The client broke the size contract, so do not leave the object in the bucket.
-			if deleteErr := h.s3Repository.DeleteObject(r.Context(), h.s3Repository.Bucket(), session.Key); deleteErr != nil {
-				log.Printf("failed to delete rejected direct upload %v: %v", session.Key, deleteErr)
-			}
+			h.s3Repository.DeleteObject(r.Context(), h.s3Repository.Bucket(), session.Key)
 			return nil, handlerErr
+		}
+		if session.Kind == uploadKindFoxgloveConfig {
+			data, err := h.s3Repository.ReadObject(r.Context(), session.Key)
+			if err != nil {
+				log.Printf("failed to read direct upload %v: %v", session.Key, err)
+				return nil, NewHandlerError("failed to inspect uploaded file", http.StatusInternalServerError)
+			}
+			if handlerErr := validateFoxgloveConfig(data); handlerErr != nil {
+				h.s3Repository.DeleteObject(r.Context(), h.s3Repository.Bucket(), session.Key)
+				return nil, handlerErr
+			}
+			saved, err := h.dbClient.FoxgloveConfigRepository().SaveFoxgloveConfig(r.Context(), models.FoxgloveConfigModel{
+				File: models.FileModel{
+					AwsBucket: h.s3Repository.Bucket(),
+					FilePath:  session.Key,
+					FileName:  session.FileName,
+				},
+			})
+			if err != nil {
+				log.Printf("failed to save foxglove config for %v: %v", session.Key, err)
+				h.s3Repository.DeleteObject(r.Context(), h.s3Repository.Bucket(), session.Key)
+				return nil, NewHandlerError("failed to save foxglove config", http.StatusInternalServerError)
+			}
+			return finalizeUploadResponse(session.Kind, saved.Id.Hex()), nil
 		}
 		if !h.fileProcessor.HasCapacityFor(size) {
 			return nil, NewHandlerError("server is out of upload capacity, try again later", http.StatusServiceUnavailable)
@@ -348,9 +386,27 @@ func (h *uploadHandler) FinalizeUpload(w http.ResponseWriter, r *http.Request) *
 			return nil, NewHandlerError("failed to queue file for processing", http.StatusInternalServerError)
 		}
 
-		jobID = job.ID
-		return map[string]any{"jobId": job.ID}, nil
+		resultID = job.ID
+		return finalizeUploadResponse(session.Kind, resultID), nil
 	})
+}
+
+func finalizeUploadResponse(kind uploadKind, resultID string) map[string]any {
+	if kind == uploadKindFoxgloveConfig {
+		return map[string]any{"foxgloveConfigId": resultID}
+	}
+	return map[string]any{"jobId": resultID}
+}
+
+func validateFoxgloveConfig(data []byte) *HandlerError {
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return NewHandlerError("uploaded file is not valid JSON", http.StatusBadRequest)
+	}
+	if _, ok := fields["configById"]; !ok {
+		return NewHandlerError("uploaded JSON is missing configById", http.StatusBadRequest)
+	}
+	return nil
 }
 
 func (h *uploadHandler) uploadedSize(ctx context.Context, key string) (int64, bool, *HandlerError) {
@@ -417,8 +473,8 @@ func sanitizeUploadFileName(raw string) (string, *HandlerError) {
 		return "", NewHandlerError("fileName must not contain path separators", http.StatusBadRequest)
 	case strings.ContainsFunc(fileName, func(character rune) bool { return character < 0x20 || character == 0x7f }):
 		return "", NewHandlerError("fileName contains invalid characters", http.StatusBadRequest)
-	case !strings.EqualFold(path.Ext(fileName), ".mcap"):
-		return "", NewHandlerError("only .mcap files can be uploaded", http.StatusBadRequest)
+	case !strings.EqualFold(path.Ext(fileName), ".mcap") && !strings.EqualFold(path.Ext(fileName), ".json"):
+		return "", NewHandlerError("only .mcap and .json files can be uploaded", http.StatusBadRequest)
 	}
 	return fileName, nil
 }
@@ -436,6 +492,5 @@ func recoverDirectUploadSession(key, owner string) (directUploadSession, bool) {
 	if handlerErr != nil {
 		return directUploadSession{}, false
 	}
-	return directUploadSession{Key: key, Owner: owner, FileName: fileName}, true
+	return directUploadSession{Key: key, Owner: owner, FileName: fileName, Kind: uploadKindForFileName(fileName)}, true
 }
-

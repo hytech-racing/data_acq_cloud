@@ -188,6 +188,29 @@ func (s *S3Repository) HeadObject(ctx context.Context, objectKey string) (int64,
 	return aws.ToInt64(output.ContentLength), nil
 }
 
+// ReadObject returns the object's contents. It is meant for small objects that the
+// server inspects before storing metadata about them.
+func (s *S3Repository) ReadObject(ctx context.Context, objectKey string) ([]byte, error) {
+	output, err := s.s3_session.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(s.s3_session.bucket),
+		Key:    aws.String(objectKey),
+	})
+	if err != nil {
+		var noSuchKey *types.NoSuchKey
+		if errors.As(err, &noSuchKey) {
+			return nil, ErrObjectNotFound
+		}
+		return nil, fmt.Errorf("couldn't read %v:%v: %w", s.s3_session.bucket, objectKey, err)
+	}
+	defer output.Body.Close()
+
+	data, err := io.ReadAll(output.Body)
+	if err != nil {
+		return nil, fmt.Errorf("couldn't read %v:%v: %w", s.s3_session.bucket, objectKey, err)
+	}
+	return data, nil
+}
+
 // DownloadObject stages an object into writer with the transfer manager's concurrent
 // downloader and returns the number of bytes written.
 func (s *S3Repository) DownloadObject(ctx context.Context, objectKey string, writer io.WriterAt) (int64, error) {

@@ -1,7 +1,9 @@
 package http
 
 import (
+	"net/http"
 	"path"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -26,6 +28,8 @@ func TestSanitizeUploadFileName(t *testing.T) {
 	}{
 		{name: "plain", input: "run.mcap", accept: true},
 		{name: "uppercase extension", input: "run.MCAP", accept: true},
+		{name: "json", input: "config.json", accept: true},
+		{name: "uppercase json extension", input: "config.JSON", accept: true},
 		{name: "surrounding space", input: "  run.mcap  ", accept: true},
 		{name: "empty", input: "", accept: false},
 		{name: "current directory", input: ".", accept: false},
@@ -44,6 +48,66 @@ func TestSanitizeUploadFileName(t *testing.T) {
 				t.Fatalf("sanitizeUploadFileName(%q) error = %v, want accepted %v", test.input, handlerErr, test.accept)
 			}
 		})
+	}
+}
+
+func TestUploadKindForFileName(t *testing.T) {
+	tests := []struct {
+		fileName string
+		want     uploadKind
+	}{
+		{fileName: "run.mcap", want: uploadKindMcap},
+		{fileName: "run.MCAP", want: uploadKindMcap},
+		{fileName: "config.json", want: uploadKindFoxgloveConfig},
+		{fileName: "CONFIG.JSON", want: uploadKindFoxgloveConfig},
+	}
+
+	for _, test := range tests {
+		t.Run(test.fileName, func(t *testing.T) {
+			if got := uploadKindForFileName(test.fileName); got != test.want {
+				t.Fatalf("uploadKindForFileName(%q) = %q, want %q", test.fileName, got, test.want)
+			}
+		})
+	}
+}
+
+func TestValidateFoxgloveConfig(t *testing.T) {
+	tests := []struct {
+		name        string
+		data        string
+		wantMessage string
+	}{
+		{name: "top-level configById", data: `{"configById":{"panel":{}}}`},
+		{name: "missing configById", data: `{"layout":{}}`, wantMessage: "uploaded JSON is missing configById"},
+		{name: "nested configById", data: `{"config":{"configById":{}}}`, wantMessage: "uploaded JSON is missing configById"},
+		{name: "invalid JSON", data: `{"configById":`, wantMessage: "uploaded file is not valid JSON"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			handlerErr := validateFoxgloveConfig([]byte(test.data))
+			if test.wantMessage == "" {
+				if handlerErr != nil {
+					t.Fatalf("validateFoxgloveConfig() error = %v, want nil", handlerErr)
+				}
+				return
+			}
+			if handlerErr == nil {
+				t.Fatalf("validateFoxgloveConfig() error = nil, want %q", test.wantMessage)
+			}
+			if handlerErr.Message != test.wantMessage || handlerErr.StatusCode != http.StatusBadRequest {
+				t.Fatalf("validateFoxgloveConfig() = %+v, want status %d message %q", handlerErr, http.StatusBadRequest, test.wantMessage)
+			}
+		})
+	}
+}
+
+func TestFinalizeUploadResponse(t *testing.T) {
+	if got := finalizeUploadResponse(uploadKindMcap, "job-id"); !reflect.DeepEqual(got, map[string]any{"jobId": "job-id"}) {
+		t.Fatalf("finalizeUploadResponse(mcap) = %v", got)
+	}
+	if got := finalizeUploadResponse(uploadKindFoxgloveConfig, "config-id"); !reflect.DeepEqual(got, map[string]any{"foxgloveConfigId": "config-id"}) {
+		t.Fatalf("finalizeUploadResponse(foxgloveConfig) = %v", got)
 	}
 }
 
@@ -94,8 +158,13 @@ func TestRecoverDirectUploadSession(t *testing.T) {
 	validKey := prefix + "/" + strings.Repeat("a", directUploadIDLength) + "/run.mcap"
 
 	session, ok := recoverDirectUploadSession(validKey, "alice")
-	if !ok || session.FileName != "run.mcap" || session.Key != validKey {
+	if !ok || session.FileName != "run.mcap" || session.Key != validKey || session.Kind != uploadKindMcap {
 		t.Fatalf("recoverDirectUploadSession(valid) = %v, %v", session, ok)
+	}
+	jsonKey := prefix + "/" + strings.Repeat("b", directUploadIDLength) + "/config.json"
+	session, ok = recoverDirectUploadSession(jsonKey, "alice")
+	if !ok || session.FileName != "config.json" || session.Key != jsonKey || session.Kind != uploadKindFoxgloveConfig {
+		t.Fatalf("recoverDirectUploadSession(json) = %v, %v", session, ok)
 	}
 	if _, ok := recoverDirectUploadSession(validKey, "bob"); ok {
 		t.Fatal("recovered a key in another user's namespace")

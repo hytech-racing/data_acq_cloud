@@ -170,7 +170,7 @@ func main() {
 	// Callback URLs for GTSSO were unfortunately registered before we developed V2 of the DOPS backend.
 	// Since we only registered http://localhost:3000/api/auth/oauth2/callback/gatech and https://dops.hytechracing.org/auth/callback,
 	// we have to make do with these non-uniform API endpoints for oauth callbacks
-	if (os.Getenv("ENV") == "dev") {
+	if os.Getenv("ENV") == "dev" {
 		router.Get("/api/auth/oauth2/callback/gatech", handler.HandlerFunc(authHandler.Callback).ServeHTTP)
 	}
 	router.Get("/auth/callback", handler.HandlerFunc(authHandler.Callback).ServeHTTP)
@@ -183,6 +183,7 @@ func main() {
 
 	authHandler.RegisterNonCallbackEndpoints()
 	handler.NewMcapHandler(router, s3Repository, dbClient, fileProcessor, &fileUploadMiddleware, authHandler)
+	handler.NewFoxgloveConfigHandler(router, s3Repository, dbClient)
 	handler.NewUploadHandler(router, dbClient, fileProcessor, s3Repository, authHandler)
 	handler.NewDocumentationHandler(router, s3Repository)
 

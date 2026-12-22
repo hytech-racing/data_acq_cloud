@@ -8,22 +8,6 @@ import (
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
-// FileModel contains the information for a file (object) stored on S3
-type FileModel struct {
-	AwsBucket       string   `bson:"aws_bucket"`
-	FilePath        string   `bson:"file_path"`
-	FileName        string   `bson:"file_name"`
-	FileHash        string   `bson:"file_hash,omitempty"` // SHA-256 hash
-	DurationSeconds *float64 `bson:"duration_seconds,omitempty"`
-}
-
-// FileModel contains the information for a serialized response of a file (object) stored on S3
-type FileModelResponse struct {
-	SignedUrl       string   `json:"signed_url"`
-	FileName        string   `json:"file_name"`
-	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
-}
-
 type VehicleRunModel struct {
 	Id             primitive.ObjectID     `bson:"_id,omitempty"`
 	ContentFiles   map[string][]FileModel `bson:"content_files,omitempty"`
@@ -69,7 +53,7 @@ func VehicleRunSerialize(ctx context.Context, s3Repo *s3.S3Repository, model Veh
 	}
 
 	if model.McapFiles != nil && len(model.McapFiles) > 0 {
-		fileResponses := getFileModelResponse(ctx, s3Repo, model.McapFiles)
+		fileResponses := getFileResponses(ctx, s3Repo, model.McapFiles)
 		modelOut.McapFiles = fileResponses
 	}
 
@@ -78,14 +62,14 @@ func VehicleRunSerialize(ctx context.Context, s3Repo *s3.S3Repository, model Veh
 	modelOut.McapOnly = len(model.MatFiles) == 0
 
 	if model.MatFiles != nil && len(model.MatFiles) > 0 {
-		fileResponses := getFileModelResponse(ctx, s3Repo, model.MatFiles)
+		fileResponses := getFileResponses(ctx, s3Repo, model.MatFiles)
 		modelOut.MatFiles = fileResponses
 	}
 
 	modelOut.ContentFiles = make(map[string][]FileModelResponse)
 	for key, files := range model.ContentFiles {
 		if len(files) > 0 {
-			fileResponses := getFileModelResponse(ctx, s3Repo, files)
+			fileResponses := getFileResponses(ctx, s3Repo, files)
 			modelOut.ContentFiles[key] = fileResponses
 		}
 	}
@@ -93,17 +77,3 @@ func VehicleRunSerialize(ctx context.Context, s3Repo *s3.S3Repository, model Veh
 	return modelOut
 }
 
-func getFileModelResponse(ctx context.Context, s3Repo *s3.S3Repository, files []FileModel) []FileModelResponse {
-	s3Bucket := s3Repo.Bucket()
-	outFiles := make([]FileModelResponse, len(files))
-	for idx, file := range files {
-		signedUrl := s3Repo.GetSignedUrl(ctx, s3Bucket, file.FilePath)
-		outFiles[idx] = FileModelResponse{
-			SignedUrl:       signedUrl,
-			FileName:        file.FileName,
-			DurationSeconds: file.DurationSeconds,
-		}
-	}
-
-	return outFiles
-}
