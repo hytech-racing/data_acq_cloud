@@ -12,7 +12,6 @@ import (
 	"github.com/go-chi/render"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/background"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/database"
-	hytech_middleware "github.com/hytech-racing/cloud-webserver-v2/internal/middleware"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/models"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/s3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
@@ -39,7 +38,6 @@ func NewMcapHandler(
 	s3Repository *s3.S3Repository,
 	dbClient *database.DatabaseClient,
 	fileProcessor *background.FileProcessor,
-	fileUploadMiddleware *hytech_middleware.FileUploadMiddleware,
 	authHandler *AuthHandler,
 ) {
 	handler := &mcapHandler{

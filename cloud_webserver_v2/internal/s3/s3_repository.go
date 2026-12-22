@@ -75,17 +75,6 @@ func (s *S3Repository) PutObject(ctx context.Context, reader io.Reader, objectNa
 	return nil
 }
 
-// Returns a list of objects in S3
-func (s *S3Repository) ListObjects(ctx context.Context) {
-	result, err := s.s3_session.client.ListBuckets(ctx, &s3.ListBucketsInput{})
-	if err != nil {
-		fmt.Printf("Couldn't list buckets for your account. Here's why: %v\n", err)
-		return
-	}
-
-	fmt.Printf("objects are %v \n", result)
-}
-
 // GetSignedUrl locates a valid object in S3 and responds with a presigned URL valid for 10 minutes
 func (s *S3Repository) GetSignedUrl(ctx context.Context, bucket string, objectPath string) string {
 	request, err := s.s3_session.presignClient.PresignGetObject(ctx, &s3.GetObjectInput{

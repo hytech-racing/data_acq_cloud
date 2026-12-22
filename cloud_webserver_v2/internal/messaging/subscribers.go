@@ -1,14 +1,11 @@
 package messaging
 
 import (
-	"fmt"
 	"log"
 	"math"
 	"reflect"
 
 	"github.com/jhump/protoreflect/dynamic"
-
-	"github.com/hytech-racing/cloud-webserver-v2/internal/utils"
 
 	"github.com/hytech-racing/cloud-webserver-v2/internal/messaging/subscribers"
 )
@@ -32,23 +29,6 @@ const (
 
 // Subscriber function type serves as a common header for all subscribers to a publisher
 type SubscriberFunc func(id int, subscriberName string, ch <-chan SubscribedMessage, results chan<- SubscriberResult)
-
-func PrintMessages(id int, subscriberName string, ch <-chan SubscribedMessage, results chan<- SubscriberResult) {
-	mx_accel := 0.0
-	mx_y_accel := 0.0
-	for msg := range ch {
-		println(msg.content.Data)
-	}
-
-	result := make(map[string]interface{})
-	result["out"] = "Done printing"
-
-	fmt.Println(mx_accel)
-	fmt.Println(mx_y_accel)
-	if results != nil {
-		results <- SubscriberResult{SubscriberID: id, SubscriberName: subscriberName, ResultData: result}
-	}
-}
 
 func PlotLatLon(id int, subscriberName string, ch <-chan SubscribedMessage, results chan<- SubscriberResult) {
 	xs := make([]float64, 0)
@@ -179,18 +159,4 @@ func CreateRawHDF5File(id int, subscriberName string, ch <-chan SubscribedMessag
 	if results != nil {
 		results <- SubscriberResult{SubscriberID: id, SubscriberName: subscriberName, ResultData: result}
 	}
-}
-
-func getInterpolatedSchemaMap(message *SubscribedMessage) (map[string]map[string][]float64, error) {
-	data := message.GetContent().Data
-
-	if schemas, found := data["schema_list"]; found {
-		if reflect.TypeOf(schemas) != reflect.SliceOf(reflect.TypeOf("")) {
-			return nil, fmt.Errorf("correct schema is not provided for matlab generation")
-		}
-
-		return utils.GetMcapSchemaMap(schemas.([]string))
-	}
-
-	return nil, fmt.Errorf("correct schema is not provided for matlab generation")
 }
