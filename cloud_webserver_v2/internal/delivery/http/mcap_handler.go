@@ -12,10 +12,10 @@ import (
 	"github.com/go-chi/render"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/background"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/database"
-	hytech_middleware "github.com/hytech-racing/cloud-webserver-v2/internal/middleware"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/models"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/s3"
 	"go.mongodb.org/mongo-driver/bson/primitive"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 const (
@@ -38,7 +38,6 @@ func NewMcapHandler(
 	s3Repository *s3.S3Repository,
 	dbClient *database.DatabaseClient,
 	fileProcessor *background.FileProcessor,
-	fileUploadMiddleware *hytech_middleware.FileUploadMiddleware,
 	authHandler *AuthHandler,
 ) {
 	handler := &mcapHandler{
@@ -216,31 +215,17 @@ func (h *mcapHandler) GetMcapFromID(w http.ResponseWriter, r *http.Request) *Han
 		return NewHandlerError("Rate limit hit", http.StatusTooManyRequests)
 	}
 
-	mcapId := chi.URLParam(r, "id")
-	if mcapId == "" {
-		return NewHandlerError("invalid request, must pass in mcap id", http.StatusBadRequest)
-	}
-
-	objectId, err := primitive.ObjectIDFromHex(mcapId)
-	if err != nil {
-		return NewHandlerError(fmt.Sprintf("could not decode mcap id %v, %v", mcapId, err), http.StatusInternalServerError)
-	}
-
-	mcap, err := h.dbClient.VehicleRunUseCase().GetVehicleRunById(ctx, objectId)
-	if err != nil {
-		if err.Error() == "mongo: no documents in result" {
-			return NewHandlerError(fmt.Sprintf("no run with id %v found", mcapId), http.StatusNotFound)
-		}
-		return NewHandlerError(err.Error(), http.StatusInternalServerError)
+	_, mcap, handlerErr := h.getVehicleRunFromIDParam(r)
+	if handlerErr != nil {
+		return handlerErr
 	}
 
 	if logInErr != nil && mcap.Hidden {
 		return NewHandlerError("You must be logged in to view this MCAP file", http.StatusUnauthorized)
 	}
 
-	responseMcap := models.VehicleRunSerialize(ctx, h.s3Repository, *mcap)
 	data := make([]models.VehicleRunModelResponse, 1)
-	data[0] = responseMcap
+	data[0] = models.VehicleRunSerialize(ctx, h.s3Repository, *mcap)
 
 	response := make(map[string]interface{})
 	response["message"] = ""
@@ -260,22 +245,9 @@ func (h *mcapHandler) DeleteMcapFromID(w http.ResponseWriter, r *http.Request) *
 		return NewHandlerError("not authenticated", http.StatusUnauthorized)
 	}
 
-	mcapId := chi.URLParam(r, "id")
-	if mcapId == "" {
-		return NewHandlerError("invalid request, must pass in mcap id", http.StatusBadRequest)
-	}
-
-	objectId, err := primitive.ObjectIDFromHex(mcapId)
-	if err != nil {
-		return NewHandlerError(fmt.Sprintf("could not decode mcap id %v, %v", mcapId, err), http.StatusInternalServerError)
-	}
-
-	vehicleModel, err := h.dbClient.VehicleRunUseCase().GetVehicleRunById(ctx, objectId)
-	if err != nil {
-		if err.Error() == "mongo: no documents in result" {
-			return NewHandlerError(fmt.Sprintf("no run with id %v found", mcapId), http.StatusNotFound)
-		}
-		return NewHandlerError(err.Error(), http.StatusInternalServerError)
+	objectId, vehicleModel, handlerErr := h.getVehicleRunFromIDParam(r)
+	if handlerErr != nil {
+		return handlerErr
 	}
 
 	for _, mcapFileModel := range vehicleModel.McapFiles {
@@ -317,29 +289,15 @@ func (h *mcapHandler) ChangeVisibility(w http.ResponseWriter, r *http.Request) *
 		return NewHandlerError("not authenticated", http.StatusUnauthorized)
 	}
 
-	mcapId := chi.URLParam(r, "id")
-	if mcapId == "" {
-		return NewHandlerError("invalid request, must pass in mcap id", http.StatusBadRequest)
-	}
-
-	objectId, err := primitive.ObjectIDFromHex(mcapId)
-	if err != nil {
-		return NewHandlerError(fmt.Sprintf("could not decode mcap id %v, %v", mcapId, err), http.StatusInternalServerError)
-	}
-
-	runModel, err := h.dbClient.VehicleRunUseCase().GetVehicleRunById(ctx, objectId)
-	if err != nil {
-		if err.Error() == "mongo: no documents in result" {
-			return NewHandlerError(fmt.Sprintf("no run with id %v found", mcapId), http.StatusNotFound)
-		}
-		return NewHandlerError(fmt.Sprintf("could not get vehicle run by id %v, %v", mcapId, err), http.StatusInternalServerError)
+	objectId, runModel, handlerErr := h.getVehicleRunFromIDParam(r)
+	if handlerErr != nil {
+		return handlerErr
 	}
 
 	visibility := chi.URLParam(r, "visibility")
 	if visibility != "hidden" && visibility != "visible" {
 		return NewHandlerError(fmt.Sprintf("Expected 'hidden' or 'visible' for visibility, got %v. ", visibility), http.StatusInternalServerError)
 	}
-
 	runModel.Hidden = chi.URLParam(r, "visibility") == "hidden"
 
 	err = h.dbClient.VehicleRunUseCase().UpdateVehicleRun(ctx, objectId, runModel)
@@ -362,20 +320,9 @@ func (h *mcapHandler) UpdateMetadataRecordFromID(w http.ResponseWriter, r *http.
 	}
 	defer r.MultipartForm.RemoveAll()
 
-	mcapId := chi.URLParam(r, "id")
-	if mcapId == "" {
-		return NewHandlerError("invalid request, must pass in mcap id", http.StatusBadRequest)
-	}
-
-	objectId, err := primitive.ObjectIDFromHex(mcapId)
-	if err != nil {
-		log.Println("getting mcapID")
-		return NewHandlerError(fmt.Sprintf("could not decode mcap id %v, %v", mcapId, err), http.StatusInternalServerError)
-	}
-
-	runModel, err := h.dbClient.VehicleRunUseCase().GetVehicleRunById(ctx, objectId)
-	if err != nil {
-		return NewHandlerError(fmt.Sprintf("could not get vehicle run by id %v, %v", mcapId, err), http.StatusInternalServerError)
+	objectId, runModel, handlerErr := h.getVehicleRunFromIDParam(r)
+	if handlerErr != nil {
+		return handlerErr
 	}
 
 	for key, values := range r.Form {
@@ -398,7 +345,7 @@ func (h *mcapHandler) UpdateMetadataRecordFromID(w http.ResponseWriter, r *http.
 		}
 	}
 
-	err = h.dbClient.VehicleRunUseCase().UpdateVehicleRun(ctx, objectId, runModel)
+	err := h.dbClient.VehicleRunUseCase().UpdateVehicleRun(ctx, objectId, runModel)
 	if err != nil {
 		return NewHandlerError(err.Error(), http.StatusInternalServerError)
 	}
@@ -414,30 +361,19 @@ func (h *mcapHandler) RerunConversion(w http.ResponseWriter, r *http.Request) *H
 		return NewHandlerError("not authenticated", http.StatusUnauthorized)
 	}
 
-	mcapId := chi.URLParam(r, "id")
-	if mcapId == "" {
-		return NewHandlerError("invalid request, must pass in mcap id", http.StatusBadRequest)
-	}
-	objectId, err := primitive.ObjectIDFromHex(mcapId)
-	if err != nil {
-		return NewHandlerError(fmt.Sprintf("could not decode mcap id %v, %v", mcapId, err), http.StatusBadRequest)
-	}
-
-	vehicleRun, err := h.dbClient.VehicleRunUseCase().GetVehicleRunById(ctx, objectId)
-	if err != nil {
-		return NewHandlerError(fmt.Sprintf("could not get vehicle run by id %v, %v", mcapId, err), http.StatusInternalServerError)
+	objectId, vehicleRun, handlerErr := h.getVehicleRunFromIDParam(r)
+	if handlerErr != nil {
+		return handlerErr
 	}
 
 	if len(vehicleRun.McapFiles) == 0 {
-		return NewHandlerError(fmt.Sprintf("run %v has no mcap file to convert", mcapId), http.StatusBadRequest)
+		return NewHandlerError(fmt.Sprintf("run %v has no mcap file to convert", vehicleRun.Id), http.StatusBadRequest)
 	}
 
-	// A run is created from one uploaded MCAP, so its first file is the one that
-	// produced (or failed to produce) the converted files.
 	mcapFile := vehicleRun.McapFiles[0]
 	size, err := h.s3Repository.HeadObject(ctx, mcapFile.FilePath)
 	if errors.Is(err, s3.ErrObjectNotFound) {
-		return NewHandlerError(fmt.Sprintf("mcap file for run %v was not found in the bucket", mcapId), http.StatusNotFound)
+		return NewHandlerError(fmt.Sprintf("mcap file for run %v was not found in the bucket", vehicleRun.Id), http.StatusNotFound)
 	}
 	if err != nil {
 		log.Printf("failed to inspect mcap %v for re-conversion: %v", mcapFile.FilePath, err)
@@ -458,4 +394,26 @@ func (h *mcapHandler) RerunConversion(w http.ResponseWriter, r *http.Request) *H
 
 	render.JSON(w, r, map[string]any{"jobId": job.ID})
 	return nil
+}
+
+func (h *mcapHandler) getVehicleRunFromIDParam(r *http.Request) (primitive.ObjectID, *models.VehicleRunModel, *HandlerError) {
+	mcapId := chi.URLParam(r, "id")
+	if mcapId == "" {
+		return primitive.NilObjectID, nil, NewHandlerError("invalid request, must pass in mcap id", http.StatusBadRequest)
+	}
+
+	objectId, err := primitive.ObjectIDFromHex(mcapId)
+	if err != nil {
+		return primitive.NilObjectID, nil, NewHandlerError(fmt.Sprintf("could not decode mcap id %v, %v", mcapId, err), http.StatusBadRequest)
+	}
+
+	vehicleRun, err := h.dbClient.VehicleRunUseCase().GetVehicleRunById(r.Context(), objectId)
+	if err != nil {
+		if errors.Is(err, mongo.ErrNoDocuments) {
+			return primitive.NilObjectID, nil, NewHandlerError(fmt.Sprintf("no run with id %v found", mcapId), http.StatusNotFound)
+		}
+		return primitive.NilObjectID, nil, NewHandlerError(fmt.Sprintf("could not get vehicle run by id %v, %v", mcapId, err), http.StatusInternalServerError)
+	}
+
+	return objectId, vehicleRun, nil
 }
