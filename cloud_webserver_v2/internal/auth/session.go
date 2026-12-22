@@ -1,16 +1,12 @@
 package auth
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"sync"
 	"time"
 )
 
 var ErrSessionNotFound = errors.New("session not found")
-
-const sessionIDBytes = 32
 
 // Session associates our own opaque session id with the user that owns it.
 // The id is the only thing stored in the browser cookie; the user never leaves the server.
@@ -52,7 +48,7 @@ func NewMemorySessionStore(ttl time.Duration) *MemorySessionStore {
 }
 
 func (s *MemorySessionStore) Create(user *User) (*Session, error) {
-	id, err := newSessionID()
+	id, err := NewRandomToken()
 	if err != nil {
 		return nil, err
 	}
@@ -132,12 +128,4 @@ func (s *MemorySessionStore) reapExpired() {
 		}
 	}
 	s.mu.Unlock()
-}
-
-func newSessionID() (string, error) {
-	bytes := make([]byte, sessionIDBytes)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(bytes), nil
 }
