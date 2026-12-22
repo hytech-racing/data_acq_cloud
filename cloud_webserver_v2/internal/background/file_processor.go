@@ -35,119 +35,55 @@ var (
 	ErrConversionInProgress = errors.New("a conversion is already in progress for this run")
 )
 
-// fileProcessorWorkerCount is greater than one so a job can download or upload while another converts.
 const fileProcessorWorkerCount = 3
 
-// A FileJobProcessor serves as an interface to wrap a Process function used by a FileJob.
-// The Process function contains logic to execute a FileJob.
-// A job uses the Process function to perform its task.
 type FileJobProcessor interface {
 	ProcessFileJob(fp *FileProcessor, job *FileJob) error
 }
 
-// A FileProcessor handles FileJobs in a queue manner.
-// Jobs are currently queued from file uploads, but can be queued for more (in the future).
-// Workers run several jobs at once so a job can download or upload while another converts,
-// but the conversion itself is serialized. The internal logic for handling a Job lives
-// within the FileJob struct.
 type FileProcessor struct {
-	// dbClient is the client the FileProcessor uses to accesses the database
 	dbClient *database.DatabaseClient
-
-	// s3Repository is the client the FileProcessor uses to accesses S3
 	s3Repository *s3.S3Repository
-
-	// fileQueueChan is the queue of jobs the FileProcessor reads from and adds to
 	fileQueueChan chan *FileJob
-
-	// This channel signals if the FileProcessor needs to stop
-	// for whatever reason (mainly to handle a graceful shutdown)
+	// Signals if the FileProcessor needs to stop; mainly for graceful shutdowns
 	stopChan chan bool
-
-	// The directory for where the files in FileProcessor live
 	directory string
-
-	// The estimated size of the stored FileProcessor files controlled by the middleware
-	// We use this so the middleware has an estimate of what our current file capacity is
+	// Estimated total file size
 	MiddlewareEstimatedSize atomic.Int64
-
 	// The actual size of the stored FileProcessor files controlled by the FileProcessor
 	// We use this in combination to the middleware estimated size because at certain points of
 	// file processing (for example if a FileProcessor is handling multiple mile uploads at once)
 	// the size being used at the middleware is not accurate when purely basing it off of the TotalSize
 	// Every once in a while, the TotalSize and MiddlewareEstimatedSize are sycned
 	TotalSize atomic.Int64
-
-	// Keeps track of uploads that are still in-progress.
 	pendingMcapFileUploads map[string]string
-
-	// Keeps track of runs with a re-conversion queued or running, so the same run is
-	// never converted twice at once.
 	pendingRerunConversions map[primitive.ObjectID]struct{}
-
-	// processingWg is a WaitGroup used to make sure we complete the last task before gracefuly exiting
-	processingWg sync.WaitGroup
-
-	// mutex used to ensure we make FileProcessor functions thread safe
+	processingWg sync.WaitGroup // Makes sure we complete the last task before gracefuly exiting
 	mu sync.RWMutex
-
-	// maxTotalSize is the total capacity of files we can hold in queue
 	maxTotalSize int64
-
-	// mcapStatusBroadcaster broadcasts updates about in-progress MCAP uploads to SSE subscribers.
 	mcapStatusBroadcaster *McapStatusBroadcaster
 }
 
-// FileJob contians all the logic and metadata for completing a job related to files.
-// FileJobs operate on a file saved to the server file system.
-// Jobs are independent of each other.
 type FileJob struct {
-	// Processor contians all the logic required to execute a job start to finish
 	Processor FileJobProcessor
-
-	// CreatedAt is the time the job was created
 	CreatedAt time.Time
-
-	// UpdatedAt is the time the job was updated
 	UpdatedAt time.Time
-
-	// The date attatched to a file job
-	// It could be the time of upload or date in the metadata of a MCAP
 	Date time.Time
-
-	// ID of the job
 	ID string
-
-	// Filename is the name of the uploaded file
 	Filename string
-
-	// Status is the current status of the job
-	// The status is set to one of the consts Status... consts
 	Status McapStatus
-
-	// FilePath is the absolute path of where the file is
+	// Absolute Path of the file to process
 	FilePath string
-
-	// FileDir is the directory of where the file lives
+	// Directory of the file to process
 	FileDir string
-
-	// SourceS3Key is the key the client uploaded the file to. The processor stages the
-	// object to FilePath before running the job, reusing the archived copy when one is
-	// complete; it is never re-uploaded because it already lives in the bucket.
+	// The S3 key the client uploaded this file to
 	SourceS3Key string
-
-	// Size is the size of the file in bytes
 	Size int64
-
-	// ReusedLocalCopy reports that FilePath points at a file this job did not create, so
-	// the job must leave it in place for later jobs to reuse.
+	// Whether this file job is running on an already-uploaded file
 	ReusedLocalCopy bool
-
 	Hidden bool
 }
 
-// NewFileProcessor creates a new File Processor struct instance and populates is with
-// the pre-existing file data if such information exists.
 func NewFileProcessor(uploadDir string, maxTotalSize int64, dbClient *database.DatabaseClient, s3Repository *s3.S3Repository) (*FileProcessor, error) {
 	err := os.MkdirAll(uploadDir, 0o755)
 	if err != nil {
@@ -188,9 +124,6 @@ func NewFileProcessor(uploadDir string, maxTotalSize int64, dbClient *database.D
 	return fp, nil
 }
 
-// EnqueueS3Object creates a FileJob for an object the client uploaded directly to S3.
-// The object is downloaded into the upload directory by the queue worker, so the HTTP
-// request that registers the upload returns immediately no matter how large the file is.
 func (fp *FileProcessor) EnqueueS3Object(objectKey, filename string, size int64, processor FileJobProcessor, hidden bool) (*FileJob, error) {
 	if !fp.HasCapacityFor(size) {
 		return nil, ErrInsufficientCapacity
@@ -425,7 +358,6 @@ func (fp *FileProcessor) UnsubscribeFromMcapStatus(subscriber chan []byte) {
 	fp.mcapStatusBroadcaster.Unsubscribe(subscriber)
 }
 
-// Start starts the FileProcessor's workers.
 func (fp *FileProcessor) Start(ctx context.Context) {
 	for i := 0; i < fileProcessorWorkerCount; i++ {
 		fp.processingWg.Add(1)
@@ -433,13 +365,11 @@ func (fp *FileProcessor) Start(ctx context.Context) {
 	}
 }
 
-// Stop stops the file processor and waits for up to fileProcessorWorkerCount in-flight jobs.
 func (fp *FileProcessor) Stop() {
 	close(fp.stopChan)
 	fp.processingWg.Wait()
 }
 
-// MaxTotalSize returns the max size allocated to the FileProcessor
 func (fp *FileProcessor) MaxTotalSize() int64 {
 	return fp.maxTotalSize
 }

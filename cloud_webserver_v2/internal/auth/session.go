@@ -1,17 +1,12 @@
 package auth
 
 import (
-	"crypto/rand"
-	"encoding/base64"
 	"errors"
 	"sync"
 	"time"
 )
 
-// ErrSessionNotFound is returned when a session id is unknown, expired, or was deleted.
 var ErrSessionNotFound = errors.New("session not found")
-
-const sessionIDBytes = 32
 
 // Session associates our own opaque session id with the user that owns it.
 // The id is the only thing stored in the browser cookie; the user never leaves the server.
@@ -32,9 +27,7 @@ type SessionStore interface {
 	Delete(id string)
 }
 
-// MemorySessionStore keeps sessions in memory. It is enough for a single server
-// instance; if the server is ever scaled horizontally or sessions have to survive
-// restarts, this can be swapped for a database backed SessionStore.
+// MemorySessionStore keeps sessions in memory.
 type MemorySessionStore struct {
 	mu       sync.RWMutex
 	sessions map[string]*Session
@@ -55,7 +48,7 @@ func NewMemorySessionStore(ttl time.Duration) *MemorySessionStore {
 }
 
 func (s *MemorySessionStore) Create(user *User) (*Session, error) {
-	id, err := newSessionID()
+	id, err := NewRandomToken()
 	if err != nil {
 		return nil, err
 	}
@@ -135,12 +128,4 @@ func (s *MemorySessionStore) reapExpired() {
 		}
 	}
 	s.mu.Unlock()
-}
-
-func newSessionID() (string, error) {
-	bytes := make([]byte, sessionIDBytes)
-	if _, err := rand.Read(bytes); err != nil {
-		return "", err
-	}
-	return base64.RawURLEncoding.EncodeToString(bytes), nil
 }

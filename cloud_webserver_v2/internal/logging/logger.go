@@ -63,60 +63,6 @@ func (l *Logger) storeLog(message string, level string) {
 	l.logIndex = (l.logIndex + 1) % l.maxLogs
 }
 
-// Log something to terminal in the 2006-01-02 15:04:05 format
-func (l *Logger) Log(level, message string) {
-	timestamp := time.Now().Format("2006-01-02 15:04:05")
-	formattedMessage := fmt.Sprintf("[%s] [%s] %s", timestamp, level, message)
-	fmt.Println(formattedMessage)
-
-	l.storeLog(formattedMessage, level)
-}
-
-// LogF something to terminal in the 2006-01-02 15:04:05 format
-func (l *Logger) LogF(level, format string, a ...interface{}) {
-	timestamp := time.Now().Format("2006-01-02 15:04:05")
-	formattedMessage := fmt.Sprintf(format, a...);
-	fmt.Printf("[%s] [%s] %s\n", timestamp, level, formattedMessage);
-
-	l.storeLog(formattedMessage, level)
-}
-
-func (l * Logger) LogStdout(message string) {
-	fmt.Println("This is redirected: ", message)
-}
-
-func (l *Logger) Info(message string) {
-	l.Log("INFO", message)
-}
-
-func (l *Logger) Debug(message string) {
-	l.Log("DEBUG", message)
-}
-
-func (l *Logger) Warn(message string) {
-	l.Log("WARN", message)
-}
-
-func (l *Logger) Error(message string) {
-	l.Log("ERROR", message)
-}
-
-func (l *Logger) InfoF(format string, a ...interface{}) {
-	l.LogF("INFO", format, a...)
-}
-
-func (l *Logger) DebugF(format string, a ...interface{}) {
-	l.LogF("DEBUG", format, a...)
-}
-
-func (l *Logger) WarnF(format string, a ...interface{}) {
-	l.LogF("WARN", format, a...)
-}
-
-func (l *Logger) ErrorF(format string, a ...interface{}) {
-	l.LogF("ERROR", format, a...)
-}
-
 // Global recovery system
 func (l *Logger) RecoverAndLogPanic() {
 	if r := recover(); r != nil {
