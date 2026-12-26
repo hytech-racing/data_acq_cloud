@@ -22,6 +22,7 @@ type VehicleRunRepository interface {
 	GetVehicleRunFromId(ctx context.Context, id primitive.ObjectID) (*models.VehicleRunModel, error)
 	DeleteVehicleRunFromId(ctx context.Context, id primitive.ObjectID) error
 	UpdateVehicleRunFromId(ctx context.Context, id primitive.ObjectID, vehicleRun *models.VehicleRunModel) error
+	SaveToSession(ctx context.Context, vehicleRun *models.VehicleRunModel) (*models.VehicleRunModel, error)
 }
 
 type MongoVehicleRunRepository struct {
@@ -41,6 +42,18 @@ func NewMongoVehicleRunRepository(ctx context.Context, dbClient *mongo.Client, d
 	})
 	if err != nil {
 		return nil, fmt.Errorf("could not create index on %s date and _id: %w", VehicleRunCollection, err)
+	}
+
+	// Only one run can exist per session. The partial filter skips runs without a session ID,
+	// which is every run uploaded before logs were split.
+	_, err = collection.Indexes().CreateOne(ctx, mongo.IndexModel{
+		Keys: bson.D{{Key: "session_id", Value: 1}},
+		Options: options.Index().
+			SetUnique(true).
+			SetPartialFilterExpression(bson.M{"session_id": bson.M{"$exists": true}}),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("could not create index on %s session_id: %w", VehicleRunCollection, err)
 	}
 
 	return &MongoVehicleRunRepository{
@@ -159,4 +172,65 @@ func (repo *MongoVehicleRunRepository) UpdateVehicleRunFromId(ctx context.Contex
 		return resp.Err()
 	}
 	return nil
+}
+
+// SaveToSession adds the run's files to the run that has the same session ID, or creates that run
+// if this is the first file from the session to finish. It's done as one atomic upsert so the
+// general and autonomy logs can be processed at the same time without ending up as two runs.
+func (repo *MongoVehicleRunRepository) SaveToSession(ctx context.Context, vehicleRun *models.VehicleRunModel) (*models.VehicleRunModel, error) {
+	if vehicleRun.SessionId == "" {
+		return nil, fmt.Errorf("vehicle run has no session id")
+	}
+
+	filter := bson.M{"session_id": vehicleRun.SessionId}
+	update := buildSessionUpdate(vehicleRun)
+	opts := options.FindOneAndUpdate().SetUpsert(true).SetReturnDocument(options.After)
+
+	var saved models.VehicleRunModel
+	err := repo.collection.FindOneAndUpdate(ctx, filter, update, opts).Decode(&saved)
+
+	// If both files from a session try to create the run at the same time, the unique index
+	// rejects one of them. Retrying turns that one into an update of the run the other created.
+	if mongo.IsDuplicateKeyError(err) {
+		err = repo.collection.FindOneAndUpdate(ctx, filter, update, opts).Decode(&saved)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("could not save vehicle run for session %v: %w", vehicleRun.SessionId, err)
+	}
+
+	return &saved, nil
+}
+
+// buildSessionUpdate builds the upsert that merges a run into its session's run. The MCAPs are
+// appended, the converted files are set (only the general log has them), and the run keeps the
+// earliest date out of all its files.
+func buildSessionUpdate(vehicleRun *models.VehicleRunModel) bson.M {
+	setOnInsert := bson.M{
+		"car_model": vehicleRun.CarModel,
+		"hidden":    vehicleRun.Hidden,
+	}
+	if !vehicleRun.Id.IsZero() {
+		setOnInsert["_id"] = vehicleRun.Id
+	}
+
+	update := bson.M{
+		"$setOnInsert": setOnInsert,
+		"$min":         bson.M{"date": vehicleRun.Date},
+	}
+	if len(vehicleRun.McapFiles) > 0 {
+		update["$push"] = bson.M{"mcap_files": bson.M{"$each": vehicleRun.McapFiles}}
+	}
+
+	set := bson.M{}
+	if len(vehicleRun.MatFiles) > 0 {
+		set["mat_files"] = vehicleRun.MatFiles
+	}
+	for key, files := range vehicleRun.ContentFiles {
+		set["content_files."+key] = files
+	}
+	if len(set) > 0 {
+		update["$set"] = set
+	}
+
+	return update
 }

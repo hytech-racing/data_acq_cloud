@@ -65,6 +65,14 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 	mcapFileName := job.Filename
 	mcapObjectFilePath := job.SourceS3Key
 
+	// Logs from after the split have a session ID that ties the general and autonomy logs together
+	sessionInfo := readSessionInfo(job.FilePath)
+	var sessionId, stream string
+	if sessionInfo != nil {
+		sessionId = sessionInfo.SessionId
+		stream = sessionInfo.Stream
+	}
+
 	// The vehicle run is created upfront with only the MCAP file attached to it. Converted
 	// files (the HDF5 file and its plots) are attached later, but only when the conversion
 	// succeeds. This makes sure an uploaded MCAP is always returned by the fetch endpoints.
@@ -79,22 +87,36 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 				FileName:        mcapFileName,
 				FileHash:        fileHash,
 				DurationSeconds: durationSeconds,
+				Stream:          stream,
 			},
 		},
-		Id:     recordId,
-		Hidden: job.Hidden,
+		Id:        recordId,
+		Hidden:    job.Hidden,
+		SessionId: sessionId,
 	}
 
 	// A rerun leaves the run untouched on failure, while an upload still saves the MCAP-only run.
 	fail := func(conversionErr error) error {
 		if !isRerun {
-			_, err := fp.dbClient.VehicleRunUseCase().CreateVehicleRun(ctx, vehicleRunModel)
+			_, err := fp.saveVehicleRun(ctx, vehicleRunModel)
 			if err != nil {
 				return fmt.Errorf("failed to save mcap-only vehicle run for %v: %w", job.Filename, err)
 			}
 			log.Printf("saved vehicle run %v with only the mcap file: %v", vehicleRunModel.Id.Hex(), conversionErr)
 		}
 		return conversionErr
+	}
+
+	// The autonomy log is mostly lidar and camera data, so there's nothing to convert to HDF5 or
+	// plot. It just gets attached to its session's run.
+	if !isRerun && stream == utils.StreamAutonomy {
+		savedRun, err := fp.saveVehicleRun(ctx, vehicleRunModel)
+		if err != nil {
+			return fmt.Errorf("failed to save autonomy mcap %v to session %v: %w", job.Filename, sessionId, err)
+		}
+		fp.broadcastFileUploadEnd(job, ctx, savedRun)
+		log.Printf("Completed job %v (autonomy log, no conversion)", job.ID)
+		return nil
 	}
 
 	genericFileName := strings.Split(job.Filename, ".")[0]
@@ -201,7 +223,8 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 	if isRerun {
 		err = fp.dbClient.VehicleRunUseCase().UpdateVehicleRun(ctx, recordId, vehicleRunModel)
 	} else {
-		_, err = fp.dbClient.VehicleRunUseCase().CreateVehicleRun(ctx, vehicleRunModel)
+		// Saving to a session returns the merged run, so the broadcast includes the other log's files too
+		vehicleRunModel, err = fp.saveVehicleRun(ctx, vehicleRunModel)
 	}
 	if err != nil {
 		return fmt.Errorf("failed to save vehicle run for %v: %w", job.Filename, err)
@@ -411,4 +434,31 @@ func routeMCAPDecodedMessage(ctx context.Context, decodedMessage *utils.DecodedM
 	}
 
 	return subscriberNames
+}
+
+// saveVehicleRun creates the run, or merges it into its session's run when the MCAP came from a
+// split log
+func (fp *FileProcessor) saveVehicleRun(ctx context.Context, vehicleRunModel *models.VehicleRunModel) (*models.VehicleRunModel, error) {
+	if vehicleRunModel.SessionId != "" {
+		return fp.dbClient.VehicleRunUseCase().SaveVehicleRunToSession(ctx, vehicleRunModel)
+	}
+	return fp.dbClient.VehicleRunUseCase().CreateVehicleRun(ctx, vehicleRunModel)
+}
+
+// readSessionInfo returns nil if the MCAP has no session info or it can't be read. The file is
+// then processed on its own like it was before logs were split.
+func readSessionInfo(filePath string) *utils.McapSessionInfo {
+	file, err := os.Open(filePath)
+	if err != nil {
+		log.Printf("could not open %v to read its session info: %v", filePath, err)
+		return nil
+	}
+	defer file.Close()
+
+	sessionInfo, err := utils.ReadMcapSessionInfo(file)
+	if err != nil {
+		log.Printf("could not read session info for %v: %v", filePath, err)
+		return nil
+	}
+	return sessionInfo
 }

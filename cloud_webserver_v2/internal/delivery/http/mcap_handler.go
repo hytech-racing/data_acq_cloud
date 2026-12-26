@@ -15,6 +15,7 @@ import (
 	hytech_middleware "github.com/hytech-racing/cloud-webserver-v2/internal/middleware"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/models"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/s3"
+	"github.com/hytech-racing/cloud-webserver-v2/internal/utils"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
 
@@ -451,9 +452,15 @@ func (h *mcapHandler) RerunConversion(w http.ResponseWriter, r *http.Request) *H
 		return NewHandlerError(fmt.Sprintf("run %v has no mcap file to convert", mcapId), http.StatusBadRequest)
 	}
 
-	// A run is created from one uploaded MCAP, so its first file is the one that
-	// produced (or failed to produce) the converted files.
+	// The converted files come from the general log. A run made from split logs also has the
+	// autonomy log, which might be first if it finished processing first, so that one is skipped.
 	mcapFile := vehicleRun.McapFiles[0]
+	for _, file := range vehicleRun.McapFiles {
+		if file.Stream != utils.StreamAutonomy {
+			mcapFile = file
+			break
+		}
+	}
 	size, err := h.s3Repository.HeadObject(ctx, mcapFile.FilePath)
 	if errors.Is(err, s3.ErrObjectNotFound) {
 		return NewHandlerError(fmt.Sprintf("mcap file for run %v was not found in the bucket", mcapId), http.StatusNotFound)
