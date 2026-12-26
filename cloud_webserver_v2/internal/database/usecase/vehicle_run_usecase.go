@@ -28,6 +28,11 @@ func (uc *VehicleRunUseCase) CreateVehicleRun(ctx context.Context, model *models
 	return model, nil
 }
 
+// SaveVehicleRunToSession merges the run into the run with the same session ID, creating it if needed
+func (uc *VehicleRunUseCase) SaveVehicleRunToSession(ctx context.Context, model *models.VehicleRunModel) (*models.VehicleRunModel, error) {
+	return uc.vechicleRunRepo.SaveToSession(ctx, model)
+}
+
 func (uc *VehicleRunUseCase) FindVehicleRunByMCAPFileHash(ctx context.Context, fileHash string) ([]models.VehicleRunModel, error) {
 	filters := bson.M{
 		"mcap_files.file_hash": fileHash,

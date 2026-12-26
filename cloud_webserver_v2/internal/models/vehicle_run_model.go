@@ -15,6 +15,7 @@ type FileModel struct {
 	FileName        string   `bson:"file_name"`
 	FileHash        string   `bson:"file_hash,omitempty"` // SHA-256 hash
 	DurationSeconds *float64 `bson:"duration_seconds,omitempty"`
+	Stream          string   `bson:"stream,omitempty"` // "general" or "autonomy" for MCAPs that came from a split log
 }
 
 // FileModel contains the information for a serialized response of a file (object) stored on S3
@@ -22,6 +23,7 @@ type FileModelResponse struct {
 	SignedUrl       string   `json:"signed_url"`
 	FileName        string   `json:"file_name"`
 	DurationSeconds *float64 `json:"duration_seconds,omitempty"`
+	Stream          string   `json:"stream,omitempty"`
 }
 
 type VehicleRunModel struct {
@@ -37,6 +39,7 @@ type VehicleRunModel struct {
 	Date           time.Time              `bson:"date"`
 	MatFiles       []FileModel            `bson:"mat_files,omitempty"`
 	Hidden         bool                   `bson:"hidden,omitempty"`
+	SessionId      string                 `bson:"session_id,omitempty"` // shared by the general and autonomy logs from one drive
 }
 
 type VehicleRunModelResponse struct {
@@ -51,8 +54,9 @@ type VehicleRunModelResponse struct {
 	Location       *string                        `json:"location"`
 	EventType      *string                        `json:"event_type"`
 	DynamicFields  map[string]interface{}         `json:"dynamic_fields"`
-	Hidden         bool 						  `json:"hidden"`
-	McapOnly bool `json:"mcap_only"`
+	Hidden         bool                           `json:"hidden"`
+	McapOnly       bool                           `json:"mcap_only"`
+	SessionId      string                         `json:"session_id,omitempty"`
 }
 
 func VehicleRunSerialize(ctx context.Context, s3Repo *s3.S3Repository, model VehicleRunModel) VehicleRunModelResponse {
@@ -66,6 +70,7 @@ func VehicleRunSerialize(ctx context.Context, s3Repo *s3.S3Repository, model Veh
 		EventType:      model.EventType,
 		DynamicFields:  model.DynamicFields,
 		Hidden:         model.Hidden,
+		SessionId:      model.SessionId,
 	}
 
 	if model.McapFiles != nil && len(model.McapFiles) > 0 {
@@ -102,6 +107,7 @@ func getFileModelResponse(ctx context.Context, s3Repo *s3.S3Repository, files []
 			SignedUrl:       signedUrl,
 			FileName:        file.FileName,
 			DurationSeconds: file.DurationSeconds,
+			Stream:          file.Stream,
 		}
 	}
 
