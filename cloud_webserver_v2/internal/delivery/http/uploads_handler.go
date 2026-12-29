@@ -369,7 +369,7 @@ func (h *uploadHandler) validateUploadSize(size int64) *HandlerError {
 	if size <= 0 {
 		return NewHandlerError("size must be a positive number of bytes", http.StatusBadRequest)
 	}
-	if size > h.fileProcessor.MaxTotalSize() {
+	if size > background.MaxTotalFileSize {
 		return NewHandlerError("file is larger than the server's maximum file size", http.StatusBadRequest)
 	}
 	return nil

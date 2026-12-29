@@ -30,6 +30,9 @@ const (
 	StatusFailed     McapStatus = "failed"
 )
 
+const UploadDir string = "./uploads"
+const MaxTotalFileSize int64 = 20*1024*1024*1024 // 20GB
+
 var (
 	ErrInsufficientCapacity = errors.New("not enough file capacity to stage the run's mcap")
 	ErrConversionInProgress = errors.New("a conversion is already in progress for this run")
@@ -47,7 +50,6 @@ type FileProcessor struct {
 	fileQueueChan chan *FileJob
 	// Signals if the FileProcessor needs to stop; mainly for graceful shutdowns
 	stopChan chan bool
-	directory string
 	// Estimated total file size
 	MiddlewareEstimatedSize atomic.Int64
 	// The actual size of the stored FileProcessor files controlled by the FileProcessor
@@ -60,7 +62,6 @@ type FileProcessor struct {
 	pendingRerunConversions map[primitive.ObjectID]struct{}
 	processingWg sync.WaitGroup // Makes sure we complete the last task before gracefuly exiting
 	mu sync.RWMutex
-	maxTotalSize int64
 	mcapStatusBroadcaster *McapStatusBroadcaster
 }
 
@@ -84,19 +85,17 @@ type FileJob struct {
 	Hidden bool
 }
 
-func NewFileProcessor(uploadDir string, maxTotalSize int64, dbClient *database.DatabaseClient, s3Repository *s3.S3Repository) (*FileProcessor, error) {
-	err := os.MkdirAll(uploadDir, 0o755)
+func NewFileProcessor(dbClient *database.DatabaseClient, s3Repository *s3.S3Repository) (*FileProcessor, error) {
+	err := os.MkdirAll(UploadDir, 0o755)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create upload directory: %v", err)
 	}
 
 	fp := &FileProcessor{
-		directory:               uploadDir,
 		fileQueueChan:           make(chan *FileJob, 100),
 		stopChan:                make(chan bool),
 		processingWg:            sync.WaitGroup{},
 		mu:                      sync.RWMutex{},
-		maxTotalSize:            maxTotalSize,
 		dbClient:                dbClient,
 		s3Repository:            s3Repository,
 		mcapStatusBroadcaster:   NewMcapStatusBroadcaster(),
@@ -105,7 +104,7 @@ func NewFileProcessor(uploadDir string, maxTotalSize int64, dbClient *database.D
 	}
 
 	var totalSize int64
-	err = filepath.Walk(uploadDir, func(path string, info os.FileInfo, err error) error {
+	err = filepath.Walk(UploadDir, func(path string, info os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -176,8 +175,8 @@ func (fp *FileProcessor) newFileJob(sourceS3Key, filename string, size int64, pr
 		Status:      StatusPending,
 		CreatedAt:   now,
 		UpdatedAt:   now,
-		FilePath:    filepath.Join(fp.directory, fmt.Sprintf("%s_%s", id, filename)),
-		FileDir:     fp.directory,
+		FilePath:    filepath.Join(UploadDir, fmt.Sprintf("%s_%s", id, filename)),
+		FileDir:     UploadDir,
 		SourceS3Key: sourceS3Key,
 		Date:        now, // TODO: Change to date gotten from MCAP
 		Processor:   processor,
@@ -195,7 +194,7 @@ func (fp *FileProcessor) HasCapacityFor(size int64) bool {
 	if estimated := fp.MiddlewareEstimatedSize.Load(); estimated > currentSize {
 		currentSize = estimated
 	}
-	return currentSize+size <= fp.maxTotalSize
+	return currentSize+size <= MaxTotalFileSize
 }
 
 func (fp *FileProcessor) downloadAndStageMCAP(ctx context.Context, job *FileJob) (*float64, string, error) {
@@ -368,10 +367,6 @@ func (fp *FileProcessor) Start(ctx context.Context) {
 func (fp *FileProcessor) Stop() {
 	close(fp.stopChan)
 	fp.processingWg.Wait()
-}
-
-func (fp *FileProcessor) MaxTotalSize() int64 {
-	return fp.maxTotalSize
 }
 
 // syncTotalSize syncs the queued file size between the middleware's estimate and the actual size
