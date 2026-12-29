@@ -18,16 +18,19 @@ import (
 type foxgloveConfigHandler struct {
 	s3Repository *s3.S3Repository
 	dbClient     *database.DatabaseClient
+	authHandler  *AuthHandler
 }
 
 func NewFoxgloveConfigHandler(
 	r *chi.Mux,
 	s3Repository *s3.S3Repository,
 	dbClient *database.DatabaseClient,
+	authHandler *AuthHandler,
 ) {
 	handler := &foxgloveConfigHandler{
 		s3Repository: s3Repository,
 		dbClient:     dbClient,
+		authHandler:  authHandler,
 	}
 
 	r.Route("/foxgloveConfigs", func(r chi.Router) {
@@ -85,6 +88,11 @@ func (h *foxgloveConfigHandler) SetFoxgloveConfigDescription(w http.ResponseWrit
 
 func (h *foxgloveConfigHandler) DeleteFoxgloveConfigFromID(w http.ResponseWriter, r *http.Request) *HandlerError {
 	ctx := r.Context()
+
+	_, logInErr := h.authHandler.CurrentSession(r)
+	if logInErr != nil {
+		return NewHandlerError("Only logged in users can delete foxglove configs", http.StatusUnauthorized)
+	}
 
 	configId := chi.URLParam(r, "id")
 	objectId, err := primitive.ObjectIDFromHex(configId)

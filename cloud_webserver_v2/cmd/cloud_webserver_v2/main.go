@@ -179,7 +179,7 @@ func main() {
 
 	authHandler.RegisterNonCallbackEndpoints()
 	handler.NewMcapHandler(router, s3Repository, dbClient, fileProcessor, authHandler)
-	handler.NewFoxgloveConfigHandler(router, s3Repository, dbClient)
+	handler.NewFoxgloveConfigHandler(router, s3Repository, dbClient, authHandler)
 	handler.NewUploadHandler(router, dbClient, fileProcessor, s3Repository, authHandler)
 	handler.NewDocumentationHandler(router, s3Repository)
 
