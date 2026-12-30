@@ -17,7 +17,7 @@ import (
 )
 
 func TestPresignUploadPartIncludesPartNumber(t *testing.T) {
-	repository := NewS3Session("access-key", "secret-key", "us-east-1", "test-bucket", "http://localhost:9000", true)
+	repository := NewS3Repository("access-key", "secret-key", "us-east-1", "test-bucket", "http://localhost:9000", true)
 
 	signed, err := repository.PresignUploadPart(context.Background(), "direct-uploads/user/id/run.mcap", "upload-id", 7, 15*time.Minute)
 	if err != nil {
@@ -49,7 +49,7 @@ func TestDownloadObjectRangedParts(t *testing.T) {
 	}))
 	defer server.Close()
 
-	repository := NewS3Session("access-key", "secret-key", "us-east-1", "test-bucket", server.URL, true)
+	repository := NewS3Repository("access-key", "secret-key", "us-east-1", "test-bucket", server.URL, true)
 
 	file, err := os.Create(filepath.Join(t.TempDir(), "downloaded.mcap"))
 	if err != nil {
@@ -91,7 +91,7 @@ func TestDownloadObjectNotFound(t *testing.T) {
 	}))
 	defer server.Close()
 
-	repository := NewS3Session("access-key", "secret-key", "us-east-1", "test-bucket", server.URL, true)
+	repository := NewS3Repository("access-key", "secret-key", "us-east-1", "test-bucket", server.URL, true)
 
 	file, err := os.Create(filepath.Join(t.TempDir(), "downloaded.mcap"))
 	if err != nil {

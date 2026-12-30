@@ -41,6 +41,14 @@ import (
 //go:embed buzz.txt
 var buzz string
 
+func requireEnvVar(key string) string {
+	value := os.Getenv(key)
+	if value == "" {
+		log.Fatal("Could not get environment variable: " + key)
+	}
+	return value
+}
+
 func main() {
 	println(buzz)
 
@@ -71,50 +79,28 @@ func main() {
 	}
 	log.Println("Connected to database...")
 
-	// Setup aws s3 connection
-	awsRegion := os.Getenv("AWS_REGION")
-	if awsRegion == "" {
-		log.Fatal("could not get aws region environment variable")
-	}
-
-	awsBucket := os.Getenv("AWS_S3_RUN_BUCKET")
-	if awsBucket == "" {
-		log.Fatal("could not get aws bucket environment variable")
-	}
-
-	awsAccessKey := os.Getenv("AWS_ACCESS_KEY")
-	if awsAccessKey == "" {
-		log.Fatal("could not get aws access key environment variable")
-	}
-
-	awsSecretKey := os.Getenv("AWS_SECRET_KEY")
-	if awsSecretKey == "" {
-		log.Fatal("could not get aws secret key environment variable")
-	}
-
-	awsS3EndPoint := os.Getenv("AWS_S3_ENDPOINT")
-	if awsS3EndPoint == "" {
-		log.Fatal("could not get aws s3 endpoint environment variable")
-	}
-
+	awsRegion := requireEnvVar("AWS_REGION")
+	awsBucket := requireEnvVar("AWS_S3_RUN_BUCKET")
+	awsAccessKey := requireEnvVar("AWS_ACCESS_KEY")
+	awsSecretKey := requireEnvVar("AWS_SECRET_KEY")
+	awsS3EndPoint := requireEnvVar("AWS_S3_ENDPOINT")
 	nonAwsS3Store, err := strconv.ParseBool(os.Getenv("USING_NON_AWS_COMPATIBLE_STORE"))
 	if err != nil {
 		nonAwsS3Store = false
 	}
 
 	// We are creating one connection to AWS S3 and passing that around to all the methods to save resources
-	s3Repository := s3.NewS3Session(awsAccessKey, awsSecretKey, awsRegion, awsBucket, awsS3EndPoint, nonAwsS3Store)
+	s3Repository := s3.NewS3Repository(awsAccessKey, awsSecretKey, awsRegion, awsBucket, awsS3EndPoint, nonAwsS3Store)
 	log.Println("Started S3 session...")
 
 	// Adding HT_Proto Listener...
 	proto_listener := proto_sync.Initializer(ctx, s3Repository)
 
-	// Create file fileProcessor with 20GB limit
+	// Create fileProcessor
 	fileProcessor, err := background.NewFileProcessor(dbClient, s3Repository)
 	if err != nil {
 		log.Fatal(err)
 	}
-
 	fileProcessor.Start(ctx)
 
 	// Setup Georgia Tech single sign-on over OIDC

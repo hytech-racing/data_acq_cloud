@@ -9,6 +9,8 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go-v2/aws"
+	"github.com/aws/aws-sdk-go-v2/config"
+	"github.com/aws/aws-sdk-go-v2/credentials"
 	"github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager"
 	transfermanagertypes "github.com/aws/aws-sdk-go-v2/feature/s3/transfermanager/types"
 	"github.com/aws/aws-sdk-go-v2/service/s3"
@@ -27,14 +29,48 @@ type MultipartPart struct {
 
 // S3Repository allows for the server to interface with S3
 type S3Repository struct {
-	s3_session *s3Session
+	client         *s3.Client
+	presignClient  *s3.PresignClient
+	transferClient *transfermanager.Client
+	bucket         string
+}
+
+func NewS3Repository(accessKey string, secretKey string, region string, bucket string, endpoint string, nonAwsS3Store bool) *S3Repository {
+	staticCreds := credentials.NewStaticCredentialsProvider(accessKey, secretKey, "")
+	cfg, err := config.LoadDefaultConfig(
+		context.TODO(),
+		config.WithRegion(region),
+		config.WithCredentialsProvider(staticCreds),
+	)
+
+	if err != nil {
+		log.Fatalf("could not load config: %v", err)
+	}
+
+	// Create an aws s3 service client
+	client := s3.NewFromConfig(cfg, func(o *s3.Options) {
+		o.BaseEndpoint = aws.String(endpoint)
+		o.UsePathStyle = nonAwsS3Store
+		o.DisableLogOutputChecksumValidationSkipped = true
+	})
+	presignClient := s3.NewPresignClient(client)
+
+	// The transfer manager chunks uploads into a multipart upload
+	transferClient := transfermanager.New(client)
+
+	return &S3Repository{
+		client:         client,
+		bucket:         bucket,
+		presignClient:  presignClient,
+		transferClient: transferClient,
+	}
 }
 
 // Writes an object to the S3 bucket from a writer. You can think of an S3 object like a file.
 // We store all our images, MATLAB, and MCAP files here.
 func (s *S3Repository) PutObjectWithWriterTo(ctx context.Context, writer *io.WriterTo, objectName string) error {
 	if writer == nil || *writer == nil {
-		return fmt.Errorf("couldn't upload file %v to %v: writer is nil", objectName, s.s3_session.bucket)
+		return fmt.Errorf("couldn't upload file %v to %v: writer is nil", objectName, s.bucket)
 	}
 
 	// Writers that can also be read from (e.g. *bytes.Buffer, *os.File) are handed
@@ -62,14 +98,14 @@ func (s *S3Repository) PutObjectWithWriterTo(ctx context.Context, writer *io.Wri
 // transfer manager, which transparently switches to a multipart upload so that
 // objects larger than the 5GB single PutObject limit are supported.
 func (s *S3Repository) PutObject(ctx context.Context, reader io.Reader, objectName string) error {
-	_, err := s.s3_session.transferClient.UploadObject(ctx, &transfermanager.UploadObjectInput{
-		Bucket: aws.String(s.s3_session.bucket),
+	_, err := s.transferClient.UploadObject(ctx, &transfermanager.UploadObjectInput{
+		Bucket: aws.String(s.bucket),
 		Key:    aws.String(objectName),
 		Body:   reader,
 	})
 	if err != nil {
 		return fmt.Errorf("couldn't upload file %v to %v:%v. Here's why: %v",
-			objectName, s.s3_session.bucket, objectName, err)
+			objectName, s.bucket, objectName, err)
 	}
 
 	return nil
@@ -77,7 +113,7 @@ func (s *S3Repository) PutObject(ctx context.Context, reader io.Reader, objectNa
 
 // GetSignedUrl locates a valid object in S3 and responds with a presigned URL valid for 10 minutes
 func (s *S3Repository) GetSignedUrl(ctx context.Context, bucket string, objectPath string) string {
-	request, err := s.s3_session.presignClient.PresignGetObject(ctx, &s3.GetObjectInput{
+	request, err := s.presignClient.PresignGetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(bucket),
 		Key:    aws.String(objectPath),
 	}, func(opts *s3.PresignOptions) {
@@ -92,13 +128,13 @@ func (s *S3Repository) GetSignedUrl(ctx context.Context, bucket string, objectPa
 
 // CreateMultipartUpload starts a multipart upload and returns its upload ID.
 func (s *S3Repository) CreateMultipartUpload(ctx context.Context, objectKey string, contentType string) (string, error) {
-	output, err := s.s3_session.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
-		Bucket:      aws.String(s.s3_session.bucket),
+	output, err := s.client.CreateMultipartUpload(ctx, &s3.CreateMultipartUploadInput{
+		Bucket:      aws.String(s.bucket),
 		Key:         aws.String(objectKey),
 		ContentType: aws.String(contentType),
 	})
 	if err != nil {
-		return "", fmt.Errorf("couldn't create multipart upload for %v:%v: %w", s.s3_session.bucket, objectKey, err)
+		return "", fmt.Errorf("couldn't create multipart upload for %v:%v: %w", s.bucket, objectKey, err)
 	}
 
 	return aws.ToString(output.UploadId), nil
@@ -106,8 +142,8 @@ func (s *S3Repository) CreateMultipartUpload(ctx context.Context, objectKey stri
 
 // PresignUploadPart returns a URL for one part of an in-progress multipart upload.
 func (s *S3Repository) PresignUploadPart(ctx context.Context, objectKey string, uploadID string, partNumber int32, expires time.Duration) (string, error) {
-	request, err := s.s3_session.presignClient.PresignUploadPart(ctx, &s3.UploadPartInput{
-		Bucket:     aws.String(s.s3_session.bucket),
+	request, err := s.presignClient.PresignUploadPart(ctx, &s3.UploadPartInput{
+		Bucket:     aws.String(s.bucket),
 		Key:        aws.String(objectKey),
 		UploadId:   aws.String(uploadID),
 		PartNumber: aws.Int32(partNumber),
@@ -115,7 +151,7 @@ func (s *S3Repository) PresignUploadPart(ctx context.Context, objectKey string, 
 		opts.Expires = expires
 	})
 	if err != nil {
-		return "", fmt.Errorf("couldn't presign part %d of %v:%v: %w", partNumber, s.s3_session.bucket, objectKey, err)
+		return "", fmt.Errorf("couldn't presign part %d of %v:%v: %w", partNumber, s.bucket, objectKey, err)
 	}
 
 	return request.URL, nil
@@ -130,8 +166,8 @@ func (s *S3Repository) CompleteMultipartUpload(ctx context.Context, objectKey st
 		}
 	}
 
-	_, err := s.s3_session.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
-		Bucket:   aws.String(s.s3_session.bucket),
+	_, err := s.client.CompleteMultipartUpload(ctx, &s3.CompleteMultipartUploadInput{
+		Bucket:   aws.String(s.bucket),
 		Key:      aws.String(objectKey),
 		UploadId: aws.String(uploadID),
 		MultipartUpload: &types.CompletedMultipartUpload{
@@ -139,20 +175,20 @@ func (s *S3Repository) CompleteMultipartUpload(ctx context.Context, objectKey st
 		},
 	})
 	if err != nil {
-		return fmt.Errorf("couldn't complete multipart upload for %v:%v: %w", s.s3_session.bucket, objectKey, err)
+		return fmt.Errorf("couldn't complete multipart upload for %v:%v: %w", s.bucket, objectKey, err)
 	}
 
 	return nil
 }
 
 func (s *S3Repository) AbortMultipartUpload(ctx context.Context, objectKey string, uploadID string) error {
-	_, err := s.s3_session.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
-		Bucket:   aws.String(s.s3_session.bucket),
+	_, err := s.client.AbortMultipartUpload(ctx, &s3.AbortMultipartUploadInput{
+		Bucket:   aws.String(s.bucket),
 		Key:      aws.String(objectKey),
 		UploadId: aws.String(uploadID),
 	})
 	if err != nil {
-		return fmt.Errorf("couldn't abort multipart upload for %v:%v: %w", s.s3_session.bucket, objectKey, err)
+		return fmt.Errorf("couldn't abort multipart upload for %v:%v: %w", s.bucket, objectKey, err)
 	}
 
 	return nil
@@ -162,8 +198,8 @@ func (s *S3Repository) AbortMultipartUpload(ctx context.Context, objectKey strin
 // not exist. It is used to confirm that a direct upload actually landed before the file
 // is handed to the file processor.
 func (s *S3Repository) HeadObject(ctx context.Context, objectKey string) (int64, error) {
-	output, err := s.s3_session.client.HeadObject(ctx, &s3.HeadObjectInput{
-		Bucket: aws.String(s.s3_session.bucket),
+	output, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
+		Bucket: aws.String(s.bucket),
 		Key:    aws.String(objectKey),
 	})
 	if err != nil {
@@ -171,7 +207,7 @@ func (s *S3Repository) HeadObject(ctx context.Context, objectKey string) (int64,
 		if errors.As(err, &notFound) {
 			return 0, ErrObjectNotFound
 		}
-		return 0, fmt.Errorf("couldn't get metadata for %v:%v: %w", s.s3_session.bucket, objectKey, err)
+		return 0, fmt.Errorf("couldn't get metadata for %v:%v: %w", s.bucket, objectKey, err)
 	}
 
 	return aws.ToInt64(output.ContentLength), nil
@@ -180,8 +216,8 @@ func (s *S3Repository) HeadObject(ctx context.Context, objectKey string) (int64,
 // DownloadObject stages an object into writer with the transfer manager's concurrent
 // downloader and returns the number of bytes written.
 func (s *S3Repository) DownloadObject(ctx context.Context, objectKey string, writer io.WriterAt) (int64, error) {
-	out, err := s.s3_session.transferClient.DownloadObject(ctx, &transfermanager.DownloadObjectInput{
-		Bucket:   aws.String(s.s3_session.bucket),
+	out, err := s.transferClient.DownloadObject(ctx, &transfermanager.DownloadObjectInput{
+		Bucket:   aws.String(s.bucket),
 		Key:      aws.String(objectKey),
 		WriterAt: writer,
 	}, func(o *transfermanager.Options) {
@@ -193,7 +229,7 @@ func (s *S3Repository) DownloadObject(ctx context.Context, objectKey string, wri
 		if errors.As(err, &noSuchKey) {
 			return 0, ErrObjectNotFound
 		}
-		return 0, fmt.Errorf("couldn't download %v:%v: %w", s.s3_session.bucket, objectKey, err)
+		return 0, fmt.Errorf("couldn't download %v:%v: %w", s.bucket, objectKey, err)
 	}
 
 	return aws.ToInt64(out.ContentLength), nil
@@ -205,7 +241,7 @@ func (s *S3Repository) DeleteObject(ctx context.Context, bucket string, objectPa
 		Bucket: &bucket,
 		Key:    &objectPath,
 	}
-	_, err := s.s3_session.client.DeleteObject(ctx, &params)
+	_, err := s.client.DeleteObject(ctx, &params)
 	if err != nil {
 		return err
 	}
@@ -214,5 +250,5 @@ func (s *S3Repository) DeleteObject(ctx context.Context, bucket string, objectPa
 }
 
 func (s *S3Repository) Bucket() string {
-	return s.s3_session.bucket
+	return s.bucket
 }
