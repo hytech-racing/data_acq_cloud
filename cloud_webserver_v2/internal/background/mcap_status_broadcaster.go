@@ -24,15 +24,12 @@ type McapStatusBroadcaster struct {
 	subscribers map[chan []byte]struct{}
 }
 
-// NewMcapStatusBroadcaster creates a new McapStatusBroadcaster with no subscribers.
 func NewMcapStatusBroadcaster() *McapStatusBroadcaster {
 	return &McapStatusBroadcaster{
 		subscribers: make(map[chan []byte]struct{}),
 	}
 }
 
-// Subscribe registers a new subscriber and returns the channel it should read events from.
-// The caller is responsible for calling Unsubscribe with the returned channel.
 func (b *McapStatusBroadcaster) Subscribe() chan []byte {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -42,7 +39,6 @@ func (b *McapStatusBroadcaster) Subscribe() chan []byte {
 	return subscriber
 }
 
-// Unsubscribe removes a subscriber and closes its channel.
 func (b *McapStatusBroadcaster) Unsubscribe(subscriber chan []byte) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -53,8 +49,6 @@ func (b *McapStatusBroadcaster) Unsubscribe(subscriber chan []byte) {
 	}
 }
 
-// Broadcast sends an event to all current subscribers. Events are dropped for subscribers
-// that are not reading fast enough so that the file processor is never blocked.
 func (b *McapStatusBroadcaster) Broadcast(event McapStatusEvent) {
 	payload, err := json.Marshal(event)
 	if err != nil {

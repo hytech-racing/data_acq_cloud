@@ -110,7 +110,6 @@ Relevant environment variables:
 | `GT_OIDC_SCOPES` | `openid profile email` | Space or comma separated scopes. `openid` is always added. |
 | `FRONTEND_URL` | `http://localhost:5173` | Where the browser is sent after logging in or out. |
 | `SESSION_COOKIE_NAME` | `hytech_session` | Name of the session cookie. |
-| `SESSION_COOKIE_SECURE` | `true`, or `false` when `ENV=dev` | Marks the session cookie as HTTPS-only. |
 | `SESSION_TTL_HOURS` | `12` | How long a login stays valid. |
 
 Note: sessions are kept in memory, so restarting the server logs everyone out.

@@ -29,7 +29,6 @@ func (e *ValidationError) Error() string {
 	return fmt.Sprintf("oidc validation failed: %s: %s", e.Code, e.Message)
 }
 
-// User is a person authenticated by the identity provider.
 type User struct {
 	Username   string            `json:"username"`
 	Attributes map[string]string `json:"attributes"`
@@ -76,8 +75,7 @@ func (c *OIDCClient) AuthCodeURL(state, nonce, codeVerifier string) string {
 }
 
 // Exchange redeems a one-time authorization code and verifies the returned id token.
-// The code must be exchanged immediately: it expires within seconds and can only be used
-// once.
+// The code must be exchanged immediately: it expires within seconds and can only be used once.
 func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedNonce string) (*User, error) {
 	if strings.TrimSpace(code) == "" {
 		return nil, &ValidationError{Code: "invalid_request", Message: "missing authorization code"}
@@ -115,13 +113,10 @@ func (c *OIDCClient) Exchange(ctx context.Context, code, codeVerifier, expectedN
 	return userFromIDToken(idToken)
 }
 
-// NewCodeVerifier returns a PKCE code verifier.
 func NewCodeVerifier() string {
 	return oauth2.GenerateVerifier()
 }
 
-// NewRandomToken returns a URL-safe random value suitable for the state and nonce
-// parameters.
 func NewRandomToken() (string, error) {
 	bytes := make([]byte, 32)
 	if _, err := rand.Read(bytes); err != nil {
@@ -136,7 +131,7 @@ func userFromIDToken(token *oidc.IDToken) (*User, error) {
 		return nil, fmt.Errorf("failed to parse id token claims: %w", err)
 	}
 
-	username := usernameFromClaims(claims, token.Subject)
+	username := strings.TrimSpace(claims["preferred_username"].(string))
 	if username == "" {
 		return nil, errors.New("oidc authentication failed")
 	}
@@ -145,25 +140,6 @@ func userFromIDToken(token *oidc.IDToken) (*User, error) {
 		Username:   username,
 		Attributes: attributesFromClaims(claims),
 	}, nil
-}
-
-// usernameFromClaims picks the claim that identifies the user's GT account. Providers
-// differ in which claim they release, and some put a full email address in
-// preferred_username, so the local part is used when one is present.
-func usernameFromClaims(claims map[string]any, subject string) string {
-	for _, name := range []string{"username", "preferred_username", "email"} {
-		candidate, ok := claims[name].(string)
-		if !ok {
-			continue;
-		}
-		candidate = strings.TrimSpace(candidate)
-		if at := strings.Index(candidate, "@"); at > 0 {
-			candidate = candidate[:at]
-		}
-		return candidate
-	}
-
-	return strings.TrimSpace(subject)
 }
 
 // attributesFromClaims flattens the scalar claims so the frontend can show them.

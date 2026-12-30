@@ -35,7 +35,7 @@ func LatLonToCartesian(lat, lon, originLat, originLon float64) (float64, float64
 // GenerateGonumPlot takes in x and y coordinates as well as the bounds of the plot
 // in the form of mins and maxs of the X and Y components.
 // If successful, it returns a writer to the Gonum plot
-func GenerateGonumPlot(xs, ys *[]float64, minX, maxX, minY, maxY float64) (*io.WriterTo, error) {
+func GenerateGonumPlot(xs, ys *[]float64, minX, maxX, minY, maxY float64) (io.WriterTo, error) {
 	p := plot.New()
 	p.Title.Text = "VN Position Data"
 	p.X.Label.Text = "x"
@@ -60,5 +60,5 @@ func GenerateGonumPlot(xs, ys *[]float64, minX, maxX, minY, maxY float64) (*io.W
 		return nil, fmt.Errorf("could not get plot writer: %+v", err)
 	}
 
-	return &writer, nil
+	return writer, nil
 }

@@ -17,7 +17,6 @@ import (
 type DatabaseClient struct {
 	databaseClient            *mongo.Client
 	vehicleRunRepository      repository.VehicleRunRepository
-	carMetricsRepository      repository.CarMetricsRepository
 	allowedUsernameRepository repository.AllowedUsernameRepository
 }
 
@@ -44,19 +43,13 @@ func NewDatabaseClient(ctx context.Context, uri string) (*DatabaseClient, error)
 		return nil, fmt.Errorf("could not connect to database: %v", vehicleDataDatabase)
 	}
 
-	vehicleRunRepository, err := repository.NewMongoVehicleRunRepository(ctx, client, vehicleDataDatabase)
+	vehicleRunRepository, err := repository.NewMongoVehicleRunRepository(ctx, vehicleDataDatabase)
 	if err != nil {
 		return nil, fmt.Errorf("could not create vechicleRunRepository: %v", err)
 	}
 	databaseClient.vehicleRunRepository = vehicleRunRepository
 
-	carMetricsRepository, err := repository.NewMongoCarMetricsRepository(client, vehicleDataDatabase)
-	if err != nil {
-		return nil, fmt.Errorf("could not create carMetricsRepository: %v", err)
-	}
-	databaseClient.carMetricsRepository = carMetricsRepository
-
-	allowedUsernameRepository, err := repository.NewMongoAllowedUsernameRepository(ctx, client, vehicleDataDatabase)
+	allowedUsernameRepository, err := repository.NewMongoAllowedUsernameRepository(ctx, vehicleDataDatabase)
 	if err != nil {
 		return nil, fmt.Errorf("could not create allowedUsernameRepository: %v", err)
 	}
@@ -67,10 +60,6 @@ func NewDatabaseClient(ctx context.Context, uri string) (*DatabaseClient, error)
 
 func (client *DatabaseClient) VehicleRunUseCase() *usecase.VehicleRunUseCase {
 	return usecase.NewVehicleRunUseCase(client.vehicleRunRepository)
-}
-
-func (client *DatabaseClient) CarMetricsUseCase() *usecase.CarMetricsUseCase {
-	return usecase.NewCarMetricsUseCase(client.carMetricsRepository)
 }
 
 func (client *DatabaseClient) AllowedUsernameUseCase() *usecase.AllowedUsernameUseCase {

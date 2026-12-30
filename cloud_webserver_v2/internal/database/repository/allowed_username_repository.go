@@ -26,14 +26,12 @@ type AllowedUsernameRepository interface {
 
 // MongoAllowedUsernameRepository stores the login allowlist in MongoDB.
 type MongoAllowedUsernameRepository struct {
-	dbClient   *mongo.Client
-	db         *mongo.Database
 	collection *mongo.Collection
 }
 
 // NewMongoAllowedUsernameRepository creates the allowlist repository and ensures the
 // username field is unique so the same user cannot be added twice.
-func NewMongoAllowedUsernameRepository(ctx context.Context, dbClient *mongo.Client, database *mongo.Database) (*MongoAllowedUsernameRepository, error) {
+func NewMongoAllowedUsernameRepository(ctx context.Context, database *mongo.Database) (*MongoAllowedUsernameRepository, error) {
 	collection := database.Collection(AllowedUsernameCollection)
 	if collection == nil {
 		return nil, fmt.Errorf("could not get collection %s", AllowedUsernameCollection)
@@ -47,11 +45,7 @@ func NewMongoAllowedUsernameRepository(ctx context.Context, dbClient *mongo.Clie
 		return nil, fmt.Errorf("could not create unique index on %s.username: %w", AllowedUsernameCollection, err)
 	}
 
-	return &MongoAllowedUsernameRepository{
-		dbClient:   dbClient,
-		db:         database,
-		collection: collection,
-	}, nil
+	return &MongoAllowedUsernameRepository{collection: collection}, nil
 }
 
 // GetAll returns every allowed username, sorted alphabetically.

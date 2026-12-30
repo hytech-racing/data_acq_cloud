@@ -20,19 +20,11 @@ import (
 )
 
 const (
-	// loginCookiePrefix is followed by the login's state, which keeps concurrent logins
-	// in different browser tabs from overwriting each other.
 	loginCookiePrefix = "hytech_oidc_login_"
-	// loginCookieTTL bounds how long an unfinished login can wait at the provider.
 	loginCookieTTL = 10 * time.Minute
 )
 
 // AuthHandler implements the Georgia Tech single sign-on flow using OpenID Connect.
-//
-// The browser is sent to the provider's authorization endpoint with a state, nonce and
-// PKCE challenge. The provider sends it back to our callback with a one-time
-// authorization code, we exchange that code server-side for a verified id token, and
-// finally we issue our own session cookie. The code is never stored.
 type AuthHandler struct {
 	config   auth.AuthConfig
 	oidc     *auth.OIDCClient
@@ -41,7 +33,6 @@ type AuthHandler struct {
 	router   *chi.Mux
 }
 
-// usernameRequest is the JSON body accepted by RegisterEmail
 type usernameRequest struct {
 	Username string `json:"username"`
 }
@@ -139,7 +130,7 @@ func (h *AuthHandler) Callback(w http.ResponseWriter, r *http.Request) *HandlerE
 	// It is never logged or persisted.
 	user, err := h.oidc.Exchange(r.Context(), code, verifier, nonce)
 	if err != nil {
-		log.Printf("oidc code exchange failed: %v", redactCode(err.Error(), code))
+		log.Printf("oidc code exchange failed")
 		http.Redirect(w, r, h.errorRedirect("auth_failed"), http.StatusFound)
 		return nil
 	}
@@ -167,8 +158,6 @@ func (h *AuthHandler) Callback(w http.ResponseWriter, r *http.Request) *HandlerE
 	return nil
 }
 
-// Logout deletes the local session and clears the cookie. It does not end the user's
-// session at the identity provider; users stay signed in to other Georgia Tech apps.
 func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	if cookie, err := r.Cookie(h.config.CookieName); err == nil {
 		h.sessions.Delete(cookie.Value)
@@ -178,7 +167,6 @@ func (h *AuthHandler) Logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, h.config.FrontendURL, http.StatusFound)
 }
 
-// Me returns the user associated with the current session, or 401 when there is none.
 func (h *AuthHandler) Me(w http.ResponseWriter, r *http.Request) *HandlerError {
 	session, err := h.CurrentSession(r)
 	if err != nil {
@@ -302,9 +290,6 @@ func (h *AuthHandler) expiredLoginCookie(state string) *http.Cookie {
 	}
 }
 
-// loginCredentials returns the nonce and PKCE verifier saved by Login. Looking the
-// cookie up by state makes the state check implicit: a callback with an unknown state
-// simply has no matching cookie.
 func (h *AuthHandler) loginCredentials(r *http.Request, state string) (nonce, verifier string, ok bool) {
 	cookie, err := r.Cookie(loginCookiePrefix + state)
 	if err != nil {
@@ -351,13 +336,4 @@ func (h *AuthHandler) errorRedirect(code string) string {
 	query.Set("error", code)
 	frontendURL.RawQuery = query.Encode()
 	return frontendURL.String()
-}
-
-// redactCode removes an authorization code from a message before it is logged. Provider
-// failure messages and transport errors can both echo the code, which is a credential.
-func redactCode(message, code string) string {
-	if code == "" {
-		return message
-	}
-	return strings.ReplaceAll(message, code, "[redacted]")
 }
