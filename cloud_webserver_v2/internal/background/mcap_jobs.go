@@ -14,6 +14,7 @@ import (
 
 	"github.com/hytech-racing/cloud-webserver-v2/internal/messaging"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/models"
+	"github.com/hytech-racing/cloud-webserver-v2/internal/s3"
 	"github.com/hytech-racing/cloud-webserver-v2/internal/utils"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 )
@@ -119,10 +120,10 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 	}()
 
 	// Extracting VN Lat-Lon file location from results
-	var vnLatLonPlotWriter *io.WriterTo
+	vnLatLonPlotObj := s3.WriteableS3Object{Writer: nil}
 	if outer, ok := mcapResults[messaging.LATLON]; ok {
 		if data, ok := outer.ResultData["writer_to"]; ok {
-			vnLatLonPlotWriter = data.(*io.WriterTo)
+			vnLatLonPlotObj.Writer = data.(io.WriterTo)
 		}
 	}
 
@@ -135,18 +136,18 @@ func (p *PostProcessMCAPUploadJob) ProcessFileJob(fp *FileProcessor, job *FileJo
 
 	hdf5FileName := fmt.Sprintf("%s.h5", genericFileName)
 	matObjectFilePath := fmt.Sprintf("%s/%s", recordId.Hex(), hdf5FileName)
-	if err := fp.s3Repository.PutObject(ctx, hdf5File, matObjectFilePath); err != nil {
+	if err := fp.s3Repository.PutObject(ctx, s3.ReadableS3Object{Reader: hdf5File}, matObjectFilePath); err != nil {
 		return fail(fmt.Errorf("failed to upload hdf5 file %v to s3: %w", hdf5FileName, err))
 	}
 	log.Printf("uploaded hdf5 file %v to s3", hdf5FileName)
 
 	// Uploading Lat-Lon file to S3
-	if vnLatLonPlotWriter == nil {
+	if vnLatLonPlotObj.Writer == nil {
 		return fail(fmt.Errorf("no lat-lon plot could be generated for %v", job.Filename))
 	}
 	vnLatLonPlotName := fmt.Sprintf("%v_LatLon.png", genericFileName)
 	vnLatLonPlotFileObjectPath := fmt.Sprintf("%s/%s", recordId.Hex(), vnLatLonPlotName)
-	if err := fp.s3Repository.PutObjectWithWriterTo(ctx, vnLatLonPlotWriter, vnLatLonPlotFileObjectPath); err != nil {
+	if err := fp.s3Repository.PutObject(ctx, vnLatLonPlotObj, vnLatLonPlotFileObjectPath); err != nil {
 		return fail(fmt.Errorf("failed to upload vn lat lon plot %v to s3: %w", vnLatLonPlotName, err))
 	}
 	log.Printf("uploaded vn lat lon plot %v to s3", vnLatLonPlotName)

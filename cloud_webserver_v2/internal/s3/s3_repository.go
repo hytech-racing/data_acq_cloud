@@ -17,7 +17,6 @@ import (
 	"github.com/aws/aws-sdk-go-v2/service/s3/types"
 )
 
-// ErrObjectNotFound is returned when an object does not exist in the bucket.
 var ErrObjectNotFound = errors.New("s3 object not found")
 
 // MultipartPart identifies a single part of a multipart upload. The ETag is the value
@@ -66,38 +65,33 @@ func NewS3Repository(accessKey string, secretKey string, region string, bucket s
 	}
 }
 
-// Writes an object to the S3 bucket from a writer. You can think of an S3 object like a file.
-// We store all our images, MATLAB, and MCAP files here.
-func (s *S3Repository) PutObjectWithWriterTo(ctx context.Context, writer *io.WriterTo, objectName string) error {
-	if writer == nil || *writer == nil {
-		return fmt.Errorf("couldn't upload file %v to %v: writer is nil", objectName, s.bucket)
+func (s *S3Repository) PutObject(ctx context.Context, object S3Object, objectName string) error {
+	var reader io.Reader
+	switch o := object.(type) {
+	case ReadableS3Object:
+		if o.Reader == nil {
+			return fmt.Errorf("couldn't upload file %v to %v: reader is nil", objectName, s.bucket)
+		}
+		reader = o.Reader
+	case WriteableS3Object:
+		if o.Writer == nil {
+			return fmt.Errorf("couldn't upload file %v to %v: writer is nil", objectName, s.bucket)
+		}
+		if r, ok := o.Writer.(io.Reader); ok {
+			reader = r
+			break
+		}
+		pipeReader, pipeWriter := io.Pipe()
+		defer pipeReader.Close()
+		go func() {
+			_, err := o.Writer.WriteTo(pipeWriter)
+			pipeWriter.CloseWithError(err)
+		}()
+		reader = pipeReader
+	default:
+		return fmt.Errorf("couldn't upload file %v to %v: unsupported object %T", objectName, s.bucket, object)
 	}
 
-	// Writers that can also be read from (e.g. *bytes.Buffer, *os.File) are handed
-	// over as-is so the transfer manager can size the object up front.
-	if reader, ok := (*writer).(io.Reader); ok {
-		return s.PutObject(ctx, reader, objectName)
-	}
-
-	// Otherwise pump the writer through a pipe so the object is streamed to S3
-	// instead of being buffered in memory in its entirety.
-	pipeReader, pipeWriter := io.Pipe()
-	// Closing the reader on the way out unblocks the goroutine below if the
-	// upload stops reading early because it failed.
-	defer pipeReader.Close()
-	go func() {
-		_, err := (*writer).WriteTo(pipeWriter)
-		// A nil error surfaces to the reader as io.EOF.
-		pipeWriter.CloseWithError(err)
-	}()
-
-	return s.PutObject(ctx, pipeReader, objectName)
-}
-
-// Writes an object to the S3 bucket from a reader. Uploads are handled by the S3
-// transfer manager, which transparently switches to a multipart upload so that
-// objects larger than the 5GB single PutObject limit are supported.
-func (s *S3Repository) PutObject(ctx context.Context, reader io.Reader, objectName string) error {
 	_, err := s.transferClient.UploadObject(ctx, &transfermanager.UploadObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(objectName),
@@ -194,9 +188,7 @@ func (s *S3Repository) AbortMultipartUpload(ctx context.Context, objectKey strin
 	return nil
 }
 
-// HeadObject returns the size in bytes of an object, or ErrObjectNotFound when it does
-// not exist. It is used to confirm that a direct upload actually landed before the file
-// is handed to the file processor.
+// HeadObject returns the size in bytes of an object, or ErrObjectNotFound when it does not exist.
 func (s *S3Repository) HeadObject(ctx context.Context, objectKey string) (int64, error) {
 	output, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(s.bucket),
@@ -213,8 +205,6 @@ func (s *S3Repository) HeadObject(ctx context.Context, objectKey string) (int64,
 	return aws.ToInt64(output.ContentLength), nil
 }
 
-// DownloadObject stages an object into writer with the transfer manager's concurrent
-// downloader and returns the number of bytes written.
 func (s *S3Repository) DownloadObject(ctx context.Context, objectKey string, writer io.WriterAt) (int64, error) {
 	out, err := s.transferClient.DownloadObject(ctx, &transfermanager.DownloadObjectInput{
 		Bucket:   aws.String(s.bucket),
@@ -235,7 +225,6 @@ func (s *S3Repository) DownloadObject(ctx context.Context, objectKey string, wri
 	return aws.ToInt64(out.ContentLength), nil
 }
 
-// DeleteObject deletes an object from S3 located at the bucket and object path
 func (s *S3Repository) DeleteObject(ctx context.Context, bucket string, objectPath string) error {
 	params := s3.DeleteObjectInput{
 		Bucket: &bucket,
